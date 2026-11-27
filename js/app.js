@@ -4,6 +4,10 @@ import { idbStore, requestPersistence } from "./store.js";
 import { WrongPassword } from "./crypto.js";
 import { readStatement, mergeTransactions } from "./importers.js";
 import { classifyAll, countsAsSpending } from "./transfers.js";
+import { CATEGORIES, categoriseAll, learnCategory } from "./categories.js";
+import {
+  averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
+} from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["view-loading", "view-setup", "view-restore", "view-unlock", "view-app"];
@@ -80,6 +84,14 @@ const accountName = (id) => vault.data.accounts.find((a) => a.id === id)?.name ?
 const fmtDate = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const KIND_LABEL = { spend: "Spending", income: "Income", refund: "Refund", transfer: "Between my accounts", repayment: "Paying off credit" };
 
+function refreshDerived() {
+  classifyAll(vault.data.transactions, vault.data.accounts);
+  categoriseAll(vault.data.transactions, vault.data.categoryRules);
+}
+
+const todayIso = () => new Date().toISOString().slice(0, 10);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
 function accountsWithData() {
   return new Set(vault.data.transactions.map((t) => t.accountId));
 }
@@ -89,10 +101,9 @@ function renderHome() {
   const withData = accountsWithData();
   // Latest month that has data (so it's useful even if statements are a bit old).
   const month = txs.length ? txs[0].date.slice(0, 7) : new Date().toISOString().slice(0, 7);
-  const inMonth = txs.filter((t) => t.date.startsWith(month));
-  const spent = inMonth.filter((t) => countsAsSpending(t, withData)).reduce((s, t) => s - t.pence, 0)
-    - inMonth.filter((t) => t.kind === "refund").reduce((s, t) => s + t.pence, 0);
-  const income = inMonth.filter((t) => t.kind === "income").reduce((s, t) => s + t.pence, 0);
+  const sum = monthSummary(txs, month, withData);
+  const spent = sum.spent;
+  const income = sum.income;
   const label = new Date(month + "-01T12:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric" });
   $("home-title").textContent = txs.length ? label : "This month";
   $("home-spent").textContent = gbp0(spent);
@@ -100,6 +111,9 @@ function renderHome() {
   $("home-note").textContent = txs.length
     ? "Money moved between your own accounts and credit card repayments aren't counted, so nothing is counted twice."
     : "Add your first statement to see where your money goes.";
+
+  renderHomeGoal(withData);
+  renderHomeBudgets(sum, month);
 
   $("account-list").replaceChildren(...vault.data.accounts.map((a) => {
     const mine = txs.filter((t) => t.accountId === a.id);
@@ -118,6 +132,208 @@ function renderHome() {
   $("tx-count").textContent = `${n} transaction${n === 1 ? "" : "s"} stored.`;
 }
 
+function renderHomeGoal(withData) {
+  const box = $("home-goal");
+  const txs = vault.data.transactions;
+  if (!txs.length) { box.hidden = true; return; }
+  const g = vault.data.goal;
+  const st = goalStatus(g, averages(txs, withData), todayIso());
+  box.replaceChildren();
+  box.append(el("div", "", `${g.name}: £${Math.round(g.target / 100).toLocaleString("en-GB")} by ${fmtDate(g.date)}`));
+  const line = el("div", "status " + (st.onTrack ? "good" : "bad"),
+    st.done ? "✓ Goal reached" : st.onTrack ? "✓ On track" : `✗ Short by about ${gbp0(st.gap)} a month`);
+  box.append(line);
+  const more = el("button", "link", "See advice");
+  more.type = "button";
+  more.addEventListener("click", () => switchTab("advice"));
+  box.append(more);
+  box.hidden = false;
+}
+
+function renderHomeBudgets(sum, month) {
+  const box = $("home-budgets");
+  box.replaceChildren();
+  const now = new Date();
+  const isCurrent = month === now.toISOString().slice(0, 7);
+  const [y, m] = month.split("-").map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const rows = budgetStatus(vault.data.budgets, sum, isCurrent ? now.getUTCDate() : days, days);
+  if (!rows.length) return;
+  box.append(el("h2", "", "Budgets"));
+  for (const r of rows) {
+    const label = el("div", "bar-label");
+    const warn = r.level === "over" ? " · Over budget" : r.level === "warn" ? " · Getting close" : "";
+    label.append(el("span", "", r.category + warn), el("span", "", `${gbp0(r.spent)} of ${gbp0(r.budget)}`));
+    const meter = el("div", "meter " + r.level);
+    const fill = el("span");
+    fill.style.width = Math.min(100, (r.spent / r.budget) * 100) + "%";
+    meter.append(fill);
+    box.append(label, meter);
+  }
+}
+
+// ---- advice ---------------------------------------------------------------
+function renderAdvice() {
+  const txs = vault.data.transactions;
+  const withData = accountsWithData();
+  const g = vault.data.goal;
+  $("goal-title").textContent = g.name;
+  $("goal-name").value = g.name;
+  $("goal-target").value = g.target / 100;
+  $("goal-date").value = g.date;
+  $("goal-saved").value = (g.saved || 0) / 100;
+
+  // Money moved into a Monzo pot with "wedding" in its name, as a hint.
+  const pot = txs.filter((t) => t.kind === "transfer" && /wedding/i.test(t.description)).reduce((s, t) => s - t.pence, 0);
+  $("goal-pot-hint").textContent = pot > 0 ? `Your statements show ${gbp(pot)} moved into a wedding pot.` : "";
+
+  const body = $("goal-body");
+  body.replaceChildren();
+  if (!txs.length) {
+    body.append(el("p", "", `Goal: £${Math.round(g.target / 100).toLocaleString("en-GB")} by ${fmtDate(g.date)}. Add a few months of statements and I'll tell you if you're on track and how to get there.`));
+    for (const id of ["tips", "cats", "recurring", "budgets", "months"]) $(id).replaceChildren();
+    $("tips-note").textContent = $("cats-note").textContent = $("recurring-note").textContent = "";
+    return;
+  }
+  const avg = averages(txs, withData);
+  const st = goalStatus(g, avg, todayIso());
+  const monthsLeft = Math.max(0, Math.round(st.monthsLeft * 10) / 10);
+  const pct = g.target ? Math.min(100, ((g.saved || 0) / g.target) * 100) : 0;
+  body.append(el("p", "", `£${Math.round(g.target / 100).toLocaleString("en-GB")} by ${fmtDate(g.date)} · ${gbp0(g.saved || 0)} saved so far.`));
+  const meter = el("div", "meter"); const fill = el("span"); fill.style.width = pct + "%"; meter.append(fill); body.append(meter);
+  const box = el("div", "goal-status");
+  if (st.done) box.append(el("div", "status good", "✓ You've saved the full amount. Well done!"));
+  else {
+    box.append(el("div", "", `You need to put aside about ${gbp0(st.perMonthNeeded)} a month for the next ${monthsLeft} months.`));
+    box.append(el("div", "", `Recently about ${gbp0(Math.max(0, st.canSave))} a month is left over after spending.`));
+    box.append(el("div", "status " + (st.onTrack ? "good" : "bad"), st.onTrack
+      ? "✓ You're on track. Move the money into savings as soon as you're paid, so it doesn't get spent."
+      : `✗ You're short by about ${gbp0(st.gap)} a month. The ideas below show where it could come from.`));
+  }
+  body.append(box);
+  if (avg.partialOnly) body.append(el("p", "muted", "Based on part of a month only. Add more statements for a more reliable picture."));
+  if (!withData.has("monzo") || !withData.has("lloyds")) {
+    body.append(el("p", "muted", "Income is only counted from the bank statements you've added, so add both Monzo and Lloyds for an accurate picture."));
+  }
+
+  // Tips
+  const recurring = findRecurring(txs, withData);
+  const tips = buildTips({ avg, recurring, txs, withData, goal: g, todayIso: todayIso() });
+  const totalSave = tips.reduce((s, t) => s + t.monthlySaving, 0);
+  $("tips-note").textContent = tips.length
+    ? `Doing all of these could free up about ${gbp0(totalSave)} a month` + (st.gap && !st.done ? `, against a gap of ${gbp0(st.gap)}.` : ".")
+    : "Nothing stands out yet. Add more statements and check again.";
+  if (st.gap && !st.done && totalSave < st.gap * 0.7) {
+    $("tips-note").textContent += " Cutting back alone won't close the gap in time. Other options: add any savings you already have under \"Change goal\", put any spare money (a bonus, gifts) straight into the fund, agree with your partner which costs they'll cover, or trim the wedding budget itself.";
+  }
+  $("tips").replaceChildren(...tips.map((t) => {
+    const li = el("li");
+    if (t.kind === "warning") li.append(el("div", "warnline", "⚠ " + t.text));
+    else {
+      if (t.category) li.append(el("div", "", `${t.category}: about ${gbp0(t.currentMonthly)} a month`));
+      li.append(el("div", "", t.text));
+      if (t.monthlySaving > 0) {
+        li.append(el("div", "save", `Save about ${gbp0(t.monthlySaving)} a month` + (t.byGoal ? ` (${gbp0(t.byGoal)} by ${fmtDate(g.date)})` : "")));
+      }
+      if (t.items) {
+        const ul = el("ul", "tx-list");
+        for (const r of t.items) {
+          const row = el("li");
+          row.append(el("div", "tx-main", `${r.name}`), el("div", "tx-amt", `${gbp(-r.amount).replace("-", "")} ${r.period}`));
+          ul.append(row);
+        }
+        li.append(ul);
+      }
+    }
+    return li;
+  }));
+
+  // Categories (single series: one colour, labelled directly)
+  const cats = Object.entries(avg.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const total = cats.reduce((s, [, v]) => s + v, 0);
+  const label = avg.months.map((m) => new Date(m + "-01T12:00:00Z").toLocaleDateString("en-GB", { month: "short" })).reverse().join(", ");
+  $("cats-note").textContent = `Average per month (${label}): ${gbp0(avg.spent)} spent. To fix a wrong category, change it in Transactions.`;
+  const max = cats.length ? cats[0][1] : 1;
+  $("cats").replaceChildren(...cats.map(([c, v]) => {
+    const li = el("li");
+    const lab = el("div", "bar-label");
+    lab.append(el("span", "", c), el("span", "", `${gbp0(v)} · ${Math.round((v / total) * 100)}%`));
+    const track = el("div", "bar-track"); const bar = el("span"); bar.style.width = (v / max) * 100 + "%"; track.append(bar);
+    li.title = `${c}: ${gbp(Math.round(v))} a month`;
+    li.append(lab, track);
+    return li;
+  }));
+
+  // Recurring
+  $("recurring-note").textContent = recurring.length
+    ? `Payments that repeat. Together about ${gbp0(recurring.reduce((s, r) => s + r.perMonth, 0))} a month.`
+    : "None found yet. This needs at least two months of statements.";
+  $("recurring").replaceChildren(...recurring.map((r) => {
+    const li = el("li");
+    const main = el("div", "tx-main");
+    main.append(el("div", "tx-desc", r.name), el("div", "tx-meta", `${r.period} · last ${fmtDate(r.lastDate)} · ${gbp0(r.perYear)} a year`));
+    li.append(main, el("div", "tx-amt", gbp(r.amount)));
+    return li;
+  }));
+
+  renderBudgetEditor(avg);
+
+  // Month by month (a table: exact numbers matter more than shape here)
+  const months = monthsWithData(txs).slice(0, 6);
+  $("months").replaceChildren(...months.map((m) => {
+    const s2 = monthSummary(txs, m.month, withData);
+    const tr = el("tr");
+    const name = new Date(m.month + "-01T12:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "2-digit" }) + (m.complete ? "" : " (so far)");
+    const left = s2.income - s2.spent;
+    tr.append(el("td", "", name), el("td", "", gbp0(s2.spent)), el("td", "", gbp0(s2.income)), el("td", left < 0 ? "neg" : "", (left < 0 ? "-" : "") + gbp0(left)));
+    return tr;
+  }));
+}
+
+function renderBudgetEditor(avg) {
+  const budgets = vault.data.budgets;
+  const cats = [...new Set([...Object.keys(budgets), ...Object.keys(avg.byCat)])]
+    .filter((c) => (avg.byCat[c] || 0) > 0 || budgets[c])
+    .sort((a, b) => (avg.byCat[b] || 0) - (avg.byCat[a] || 0));
+  $("budgets").replaceChildren(...cats.map((c) => {
+    const li = el("li");
+    const row = el("div", "row");
+    const left = el("div");
+    left.append(el("div", "", c), el("div", "tx-meta", `usually ${gbp0(avg.byCat[c] || 0)} a month`));
+    const input = el("input");
+    input.type = "number"; input.min = "0"; input.step = "5"; input.inputMode = "decimal";
+    input.placeholder = "No limit";
+    input.setAttribute("aria-label", `Monthly budget for ${c} in pounds`);
+    if (budgets[c]) input.value = budgets[c] / 100;
+    input.addEventListener("change", async () => {
+      const v = Math.round(Number(input.value) * 100);
+      if (v > 0) budgets[c] = v; else delete budgets[c];
+      await vault.save();
+    });
+    row.append(left, input);
+    li.append(row);
+    return li;
+  }));
+}
+
+$("budget-suggest").addEventListener("click", async () => {
+  const avg = averages(vault.data.transactions, accountsWithData());
+  Object.assign(vault.data.budgets, suggestBudgets(avg));
+  await vault.save();
+  renderAdvice();
+});
+
+$("goal-save").addEventListener("click", async () => {
+  const g = vault.data.goal;
+  g.name = $("goal-name").value.trim() || "Savings goal";
+  g.target = Math.max(0, Math.round(Number($("goal-target").value) * 100));
+  if ($("goal-date").value) g.date = $("goal-date").value;
+  g.saved = Math.max(0, Math.round(Number($("goal-saved").value) * 100));
+  await vault.save();
+  $("goal-edit").open = false;
+  renderAdvice();
+});
+
 function txItem(t, { editable = false } = {}) {
   const li = document.createElement("li");
   const main = document.createElement("div");
@@ -135,10 +351,24 @@ function txItem(t, { editable = false } = {}) {
     for (const [v, txt] of Object.entries(KIND_LABEL)) sel.add(new Option(txt, v, false, v === t.kind));
     sel.addEventListener("change", async () => {
       t.kindByUser = sel.value;
-      classifyAll(vault.data.transactions, vault.data.accounts);
+      refreshDerived();
       await vault.save();
     });
-    main.append(sel);
+    const csel = document.createElement("select");
+    csel.setAttribute("aria-label", "Category");
+    for (const c of CATEGORIES) csel.add(new Option(c, c, false, c === t.category));
+    csel.addEventListener("change", async () => {
+      learnCategory(t, csel.value, vault.data.categoryRules);
+      refreshDerived();
+      await vault.save();
+      renderTxList();
+    });
+    const wrap = el("div", "tx-selects");
+    wrap.append(csel, sel);
+    main.append(wrap);
+  } else if (t.category && t.kind === "spend") {
+    const tag = el("span", "tx-kind", t.category);
+    meta.append(" ", tag);
   } else if (t.kind && t.kind !== "spend" && t.kind !== "income") {
     const tag = document.createElement("span");
     tag.className = "tx-kind";
@@ -229,7 +459,7 @@ $("imp-confirm").addEventListener("click", async () => {
   $("imp-confirm").disabled = true;
   try {
     const { added, duplicates } = mergeTransactions(vault.data.transactions, pending.result.transactions);
-    classifyAll(vault.data.transactions, vault.data.accounts);
+    refreshDerived();
     await vault.save();
     $("imp-preview").hidden = true;
     $("imp-done").hidden = false;
@@ -260,6 +490,7 @@ function renderTxList() {
   $("tx-summary").textContent = list.length
     ? `${list.length} transactions · money out ${gbp(out)}` + (list.length > shown.length ? ` · showing the latest ${shown.length}` : "") + ". Tap the label under one to correct it."
     : "No transactions yet. Use \"Add statement\" first.";
+  if (list.length) $("tx-summary").textContent += " Changing a category also teaches the app for that shop next time.";
   $("tx-list").replaceChildren(...shown.map((t) => txItem(t, { editable: true })));
 }
 $("tx-search").addEventListener("input", renderTxList);
@@ -273,7 +504,8 @@ function renderSettings() {
 
 function switchTab(name) {
   for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.tab === name);
-  for (const t of ["home", "import", "tx", "settings"]) $("tab-" + t).hidden = name !== t;
+  for (const t of ["home", "import", "advice", "tx", "settings"]) $("tab-" + t).hidden = name !== t;
+  if (name === "advice") renderAdvice();
   if (name === "home") renderHome();
   if (name === "import") renderImportForm();
   if (name === "tx") { renderTxFilters(); renderTxList(); }
@@ -282,6 +514,7 @@ function switchTab(name) {
 
 function enterApp() {
   markActive();
+  refreshDerived();
   for (const el of document.querySelectorAll("input[type=password]")) el.value = "";
   show("view-app");
   switchTab("home");

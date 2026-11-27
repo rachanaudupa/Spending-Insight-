@@ -47,5 +47,5 @@ The only time anything is downloaded is when your phone fetches the app's own co
 ## Roadmap
 1. ✅ Secure foundation (this)
 2. ✅ Add statements (CSV) from all five accounts: duplicates skipped, card/account numbers hidden, transfers between your own accounts and card repayments not double-counted, Monzo Flex separated
-3. Categories you can edit, which learn from your corrections
-4. Dashboard: spending by category, monthly trends, subscriptions, budgets with warnings
+3. ✅ Categories you can edit, which learn from your corrections
+4. ✅ Advice: wedding/savings goal tracker, ranked ways to save, where your money goes, regular payments and subscriptions, budgets with warnings, month by month

@@ -26,13 +26,23 @@ function freshData() {
     settings: { ...DEFAULT_SETTINGS },
     accounts: ACCOUNTS.map((a) => ({ ...a })),
     transactions: [],
+    goal: defaultGoal(),
+    budgets: {},
+    categoryRules: {},
   };
+}
+
+function defaultGoal() {
+  return { name: "Wedding fund", target: 600_000, date: "2027-02-01", saved: 0 };
 }
 
 function migrate(data) {
   data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
   data.accounts ??= ACCOUNTS.map((a) => ({ ...a }));
   data.transactions ??= [];
+  data.goal ??= defaultGoal();
+  data.budgets ??= {};
+  data.categoryRules ??= {};
   data.schemaVersion = SCHEMA_VERSION;
   return data;
 }

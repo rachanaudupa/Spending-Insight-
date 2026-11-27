@@ -80,6 +80,7 @@
       <nav class="tabs">
         <button data-tab="home" class="tab active">Home</button>
         <button data-tab="import" class="tab">Add statement</button>
+        <button data-tab="advice" class="tab">Advice</button>
         <button data-tab="tx" class="tab">Transactions</button>
         <button data-tab="settings" class="tab">Settings</button>
       </nav>
@@ -91,6 +92,8 @@
           <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="home-income">£0</div></div>
         </div>
         <p class="muted" id="home-note"></p>
+        <div id="home-goal" class="goal-mini" hidden></div>
+        <div id="home-budgets"></div>
         <h2>Accounts</h2>
         <ul id="account-list" class="account-list"></ul>
         <p class="muted" id="tx-count"></p>
@@ -120,6 +123,52 @@
           <p>Now save a backup so you don't lose this if anything happens to your phone.</p>
           <button type="button" id="imp-backup">Save encrypted backup</button>
           <button type="button" class="secondary" id="imp-another">Add another statement</button>
+        </div>
+      </div>
+
+      <div id="tab-advice" hidden>
+        <div class="card">
+          <h1 id="goal-title">Wedding fund</h1>
+          <div id="goal-body"></div>
+          <details id="goal-edit">
+            <summary>Change goal</summary>
+            <label>Goal name <input type="text" id="goal-name" maxlength="40"></label>
+            <label>Amount needed (£) <input type="number" id="goal-target" min="0" step="50" inputmode="decimal"></label>
+            <label>Needed by <input type="date" id="goal-date"></label>
+            <label>Already saved for it (£) <input type="number" id="goal-saved" min="0" step="10" inputmode="decimal"></label>
+            <p class="muted" id="goal-pot-hint"></p>
+            <button type="button" id="goal-save">Save goal</button>
+          </details>
+        </div>
+
+        <div class="card">
+          <h2 class="first">Ways to save</h2>
+          <p class="muted" id="tips-note"></p>
+          <ul id="tips" class="tips"></ul>
+        </div>
+
+        <div class="card">
+          <h2 class="first">Where your money goes</h2>
+          <p class="muted" id="cats-note"></p>
+          <ul id="cats" class="bars"></ul>
+        </div>
+
+        <div class="card">
+          <h2 class="first">Regular payments</h2>
+          <p class="muted" id="recurring-note"></p>
+          <ul id="recurring" class="tx-list"></ul>
+        </div>
+
+        <div class="card">
+          <h2 class="first">Monthly budgets</h2>
+          <p class="muted">Set a limit for any category. You'll get a warning on the Home tab when you're close.</p>
+          <button type="button" class="secondary" id="budget-suggest">Suggest budgets for me</button>
+          <ul id="budgets" class="budget-edit"></ul>
+        </div>
+
+        <div class="card">
+          <h2 class="first">Month by month</h2>
+          <table class="months"><thead><tr><th>Month</th><th>Spent</th><th>Came in</th><th>Left over</th></tr></thead><tbody id="months"></tbody></table>
         </div>
       </div>
 
