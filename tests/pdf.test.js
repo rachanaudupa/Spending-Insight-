@@ -46,6 +46,26 @@ test("year rolls back for December items on a January statement", () => {
   assert.equal(r.transactions[0].date, "2026-12-28");
 });
 
-test("bank PDFs are refused with a helpful message", () => {
-  assert.ok(readPdfStatement(lines, "lloyds", accounts).error);
+test("Lloyds-style PDF: in/out worked out from the running balance", async () => {
+  const { readBankPdf } = await import("../js/importers.js");
+  const lloyds = [
+    "Lloyds Bank  Statement  01 November 2026 to 30 November 2026",
+    "Date  Description  Type  Money In (£)  Money Out (£)  Balance (£)",
+    "01 Nov 26  BALANCE BROUGHT FORWARD  1,000.00",
+    "01 Nov 26  ACME LTD SALARY  BGC  2,500.00  3,500.00",
+    "02 Nov 26  OPENRENT  FPO  900.00  2,600.00",
+    "03 Nov 26  MONZO  TFR  200.00  2,400.00",
+    "05 Nov 26  TESCO STORES  DEB  45.60",
+    "05 Nov 26  COSTA COFFEE  DEB  3.40  2,351.00",
+    "10 Nov 26  REFUND AMAZON  DEB  10.00  2,361.00",
+  ];
+  const r = readBankPdf(lloyds, "lloyds");
+  const by = Object.fromEntries(r.transactions.map((t) => [t.description, t.pence]));
+  assert.equal(by["ACME LTD SALARY"], 250000);
+  assert.equal(by["OPENRENT"], -90000);
+  assert.equal(by["MONZO"], -20000);
+  assert.equal(by["TESCO STORES"], -4560);
+  assert.equal(by["COSTA COFFEE"], -340);
+  assert.equal(by["REFUND AMAZON"], 1000, "balance went up, so it's money in despite DEB");
+  assert.equal(r.transactions.length, 6);
 });

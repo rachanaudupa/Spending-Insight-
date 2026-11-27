@@ -113,7 +113,7 @@
       <div id="tab-import" hidden>
         <div class="card">
           <h1>Add a statement</h1>
-          <p class="muted">Pick the statement file you downloaded: <strong>CSV</strong> for Monzo, Monzo Flex and Lloyds, or the <strong>PDF</strong> statement for Capital One. Any dates are fine, including 2025. The file is only read on this phone.</p>
+          <p class="muted">Pick the statement you downloaded: a <strong>CSV</strong> or <strong>PDF</strong> file both work. Any dates are fine, including 2025. The file is only read on this phone.</p>
           <label>Which account is it from?
             <select id="imp-account"></select></label>
           <label>Statement file
@@ -224,6 +224,7 @@
           <select id="tx-account"></select>
           <select id="tx-category"></select>
         </div>
+        <div class="warn small" id="tx-unsorted" hidden></div>
         <p class="muted small" id="tx-summary"></p>
         <ul id="tx-list" class="tx-list"></ul>
       </div>

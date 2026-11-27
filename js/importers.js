@@ -222,9 +222,7 @@ function fullDates(lines) {
  */
 export function readPdfStatement(lines, accountId, accounts) {
   const account = accounts.find((a) => a.id === accountId);
-  if (account?.kind !== "credit") {
-    return { error: "For bank accounts, please use the CSV download. PDF reading is for card statements like Capital One." };
-  }
+  if (account?.kind === "bank") return readBankPdf(lines, accountId);
   const dates = fullDates(lines);
   const statementDate = dates.at(-1) || new Date().toISOString().slice(0, 10);
   const [sy, sm] = statementDate.split("-").map(Number);
@@ -280,4 +278,80 @@ export function readPdfStatement(lines, accountId, accounts) {
     source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0,
     balance, statementDate,
   };
+}
+
+// ---- bank account PDFs (e.g. Lloyds) --------------------------------------
+// Bank statements list each payment with the running balance after it. Whether
+// money went in or out is worked out from how the balance changed, which is
+// more reliable than guessing which column a number sat in.
+
+const MONEY = "(-?(?:\\d{1,3}(?:,\\d{3})*|\\d+)\\.\\d{2})";
+const TWO_AMOUNTS_AT_END = new RegExp(`${MONEY}\\s+${MONEY}\\s*(CR|DR|OD)?$`, "i");
+const ONE_AMOUNT_AT_END = new RegExp(`${MONEY}\\s*(CR|DR|OD)?$`, "i");
+const OPENING = /(balance brought forward|opening balance|brought forward|previous balance|balance on|start balance)/i;
+const IN_CODES = /\b(FPI|BGC|DEP|CR|BACS CREDIT|PAYMENT RECEIVED|TRANSFER FROM|INTEREST PAID)\b/i;
+const OUT_CODES = /\b(FPO|DEB|DD|SO|CPT|TFR|BP|CHQ|FEE|PAY|DIRECT DEBIT|STANDING ORDER|CARD PAYMENT)\b/i;
+
+const money = (str) => Math.round(parseFloat(str.replace(/,/g, "")) * 100);
+
+export function readBankPdf(lines, accountId) {
+  const dates = fullDates(lines);
+  const statementDate = dates.at(-1) || new Date().toISOString().slice(0, 10);
+  const [sy, sm] = statementDate.split("-").map(Number);
+  const withYear = (raw) => {
+    const iso = parseDate(raw);
+    if (iso) return iso;
+    const m1 = raw.match(new RegExp(`^(\\d{1,2})[ ./-]?${MON}`, "i"));
+    if (!m1) return null;
+    const mo = MONTHS[m1[2].toLowerCase().slice(0, 3)];
+    const y = mo > sm ? sy - 1 : sy;
+    return parseDate(`${String(+m1[1]).padStart(2, "0")}/${String(mo).padStart(2, "0")}/${y}`);
+  };
+  const signedBalance = (amt, flag) => (/^(DR|OD)$/i.test(flag || "") ? -Math.abs(amt) : amt);
+
+  let prev = null;
+  let lastDate = null;
+  const parsed = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (OPENING.test(line)) {
+      const m = line.match(ONE_AMOUNT_AT_END);
+      if (m) prev = signedBalance(money(m[1]), m[2]);
+      continue;
+    }
+    const dm = line.match(DATE_RE);
+    let rest = line;
+    let date = lastDate;
+    if (dm) { date = withYear(dm[1]); rest = line.slice(dm[0].length).trim(); }
+    if (!date) continue;
+    const two = rest.match(TWO_AMOUNTS_AT_END);
+    const one = two ? null : rest.match(ONE_AMOUNT_AT_END);
+    if (!two && !one) continue;
+    const amt = Math.abs(money((two || one)[1]));
+    const desc = rest.slice(0, rest.length - (two || one)[0].length).replace(/\s{2,}/g, " ").trim();
+    if (!desc || NOT_A_TRANSACTION.test(desc) || amt === 0) continue;
+    lastDate = date;
+    let sign = 0;
+    let bal = null;
+    if (two) {
+      bal = signedBalance(money(two[2]), two[3]);
+      if (prev !== null) {
+        if (Math.abs(prev - amt - bal) <= 1) sign = -1;
+        else if (Math.abs(prev + amt - bal) <= 1) sign = 1;
+      }
+    }
+    if (!sign) sign = IN_CODES.test(desc) ? 1 : OUT_CODES.test(desc) ? -1 : -1;
+    if (bal !== null) prev = bal;
+    else if (prev !== null) prev += sign * amt;
+    parsed.push({ date, pence: sign * amt, description: maskSensitive(desc.replace(/^(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\s+/, "").replace(/\s+(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)$/, "")), type: (desc.match(/\b(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\b/) || [""])[0] });
+  }
+
+  const seen = new Map();
+  const transactions = parsed.map((t) => {
+    const base = `${accountId}|${t.date}|${t.pence}|${normDesc(t.description)}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { key: `${base}|${n}`, accountId, date: t.date, pence: t.pence, description: t.description, bankCategory: "", type: t.type };
+  });
+  return { source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0, balance: null, statementDate };
 }

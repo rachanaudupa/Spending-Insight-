@@ -247,6 +247,13 @@ def main():
         page3.click("#restore-form button[type=submit]")
         expect(page3.locator("#view-app")).to_be_visible(timeout=20000)
         check("backup restores on a new device, with transactions", "17 transactions" in page3.locator("#tx-count").inner_text())
+        page3.click("[data-tab=import]")
+        page3.select_option("#imp-account", "lloyds")
+        page3.set_input_files("#imp-file", str(ROOT / "tests" / "fixtures" / "lloyds.pdf"))
+        expect(page3.locator("#imp-preview")).to_be_visible(timeout=30000)
+        summ = page3.locator("#imp-summary").inner_text()
+        print("  lloyds pdf:", summ)
+        check("Lloyds PDF read with money in/out from the balance", "5 transactions" in summ and "money in £2,500.00" in summ and "Money out £1,149.00" in summ)
         ctx3.close()
 
         check("no requests to any outside website during the whole test", not outside)

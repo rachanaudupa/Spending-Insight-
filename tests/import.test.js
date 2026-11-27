@@ -132,3 +132,11 @@ test("long month names", () => {
   assert.equal(parseDate("3 Sept 2026"), "2026-09-03");
   assert.equal(parseDate("03-Mar-26"), "2026-03-03");
 });
+
+test("Lloyds -> Monzo counts as a transfer even with only the Lloyds statement", () => {
+  const list = [{ key: "x", accountId: "lloyds", date: "2026-11-03", pence: -20000, description: "MONZO", type: "TFR" },
+                { key: "y", accountId: "lloyds", date: "2026-11-04", pence: -500, description: "TESCO", type: "DEB" }];
+  classifyAll(list, accounts);
+  assert.equal(list[0].kind, "transfer");
+  assert.equal(list[1].kind, "spend");
+});

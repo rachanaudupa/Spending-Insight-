@@ -520,8 +520,6 @@ async function previewImport() {
   if (!accountId) { $("imp-error").textContent = "First choose which account this statement is from."; return; }
   if (file.size > 20 * 1024 * 1024) { $("imp-error").textContent = "That file is too big to be a statement."; return; }
   if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
-    const acct = vault.data.accounts.find((a) => a.id === accountId);
-    if (acct.kind !== "credit") { $("imp-error").textContent = `For ${acct.name}, please use the CSV download. PDF statements work for cards like Capital One.`; return; }
     $("imp-error").textContent = "Reading the PDF…";
     const lines = await pdfToLines(await file.arrayBuffer());
     $("imp-error").textContent = "";
@@ -658,7 +656,30 @@ function renderTxFilters() {
   cs.replaceChildren(new Option("All categories", ""), ...CATEGORIES.filter((c) => used.has(c)).map((c) => new Option(`${icon(c)} ${c}`, c, false, c === cc)));
 }
 
+function renderUnsorted() {
+  const box = $("tx-unsorted");
+  const txs = vault.data.transactions.filter((t) => t.kind === "spend");
+  const other = txs.filter((t) => t.category === "Other").length;
+  const india = txs.filter((t) => t.category === "Sent to India").length;
+  box.replaceChildren();
+  if (!other && !india) { box.hidden = true; return; }
+  box.append(el("div", "", "Help the app learn: pick a category under each of these. It remembers the shop for next time (transfers to India are asked one by one)."));
+  const row = el("div", "btn-row");
+  const add = (cat, n) => {
+    if (!n) return;
+    const b = el("button", "secondary", `${icon(cat)} ${n} in ${cat}`);
+    b.type = "button";
+    b.addEventListener("click", () => { renderTxFilters(); $("tx-category").value = cat; renderTxList(); });
+    row.append(b);
+  };
+  add("Other", other);
+  add("Sent to India", india);
+  box.append(row);
+  box.hidden = false;
+}
+
 function renderTxList() {
+  renderUnsorted();
   const q = $("tx-search").value.trim().toLowerCase();
   const acct = $("tx-account").value;
   const cat = $("tx-category").value;

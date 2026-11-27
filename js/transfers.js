@@ -79,6 +79,13 @@ export function classifyAll(transactions, accounts) {
     t.kind = "repayment";
     t.repaysAccount = target;
   }
+  // One-sided moves between your own bank accounts (e.g. Lloyds -> Monzo)
+  // when only one of the two statements mentions it clearly.
+  for (const t of transactions) {
+    if ((t.kind !== "spend" && t.kind !== "income") || kindOf[t.accountId] !== "bank") continue;
+    const other = providerIn(t.description).find((id) => id !== t.accountId && kindOf[id] === "bank");
+    if (other) t.kind = "transfer";
+  }
   // ...and payments received on a credit account.
   for (const t of transactions) {
     if (t.kind === "refund" && TRANSFER_WORDS.test(t.description + " " + t.type)) t.kind = "repayment";
