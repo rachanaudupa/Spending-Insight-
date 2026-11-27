@@ -619,7 +619,12 @@ formHandler($("pw-form"), async () => {
 
 // ---- start ----------------------------------------------------------------
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
+  navigator.serviceWorker.register("./sw.js", { scope: "./" }).then((reg) => reg.update()).catch(() => {});
+  // A new version of the app arrived: switch to it straight away, unless
+  // you're in the middle of using it (then it applies next time it locks).
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!vault.unlocked) location.reload();
+  });
 }
 $("install-banner").hidden = isInstalled();
 
