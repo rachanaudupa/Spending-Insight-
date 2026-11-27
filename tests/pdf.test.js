@@ -86,3 +86,30 @@ test("Lloyds PDF with screen-reader labels", async () => {
   const preview = layoutPreview(["Date 05 Nov 26. Description TESCO 1234. Money Out (£) 45.60"]).join("\n");
   assert.ok(!preview.includes("TESCO") && preview.includes("Date") && preview.includes("Money Out"), preview);
 });
+
+test("Lloyds 2026 layout (label line + blank marker + values)", async () => {
+  const { readBankPdf } = await import("../js/importers.js");
+  const lines = [
+    "Dear Customer.",
+    "Money In.  £2,500.00.  Balance on 01 November 2026.  £1,000.00.",
+    "Money Out.  £1,149.00.  Balance on 30 November 2026.  £2,351.00.",
+    "Date.  Description.  Type.  Money In (£).  Money Out (£).  Balance (£).",
+    "Date  Description  Type  Money In (£)  Balance (£)",
+    "Money Out (£)blank.",
+    "01 Nov 26.  ACME LTD SALARY.  BGC.  2,500.00.  3,500.00.",
+    "Date  Description  Type  Money Out (£)  Balance (£)",
+    "Money In (£)blank.",
+    "02 Nov 26.  OPENRENT.  FPO.  900.00.  2,600.00.",
+    "Date  Description  Type  Money Out (£)",
+    "Money In (£)blank.",
+    "Balance (£)blank.",
+    "05 Nov 26.  TESCO STORES 4929123412341234.  DEB.  45.60.",
+    "Date  Description  Type  Money Out (£)  Balance (£)",
+    "Money In (£)blank.",
+    "05 Nov 26.  MONZO.  TFR.  200.00.",
+    "2,354.40.",
+  ];
+  const r = readBankPdf(lines, "lloyds");
+  const by = Object.fromEntries(r.transactions.map((t) => [t.description, t.pence]));
+  assert.deepEqual(by, { "ACME LTD SALARY": 250000, OPENRENT: -90000, "TESCO STORES ****1234": -4560, MONZO: -20000 });
+});

@@ -322,7 +322,62 @@ function readLabelledRows(lines) {
   return out;
 }
 
+// Lloyds (2026 layout): each row is preceded by a hidden label naming the
+// columns that have a value, and a marker for the empty one, e.g.
+//   "Date  Description  Type  Money Out (£)  Balance (£)"
+//   "Money In (£)blank."
+//   "05 Nov 26.  TESCO STORES.  DEB.  45.60.  1,154.40."
+const VALUE_LINE = /^(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4})\.\s+(.+)$/;
+const MONEY_SEG = /^-?£?(?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}$/;
+
+function readLloydsRows(lines) {
+  const out = [];
+  let dir = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    const blank = line.match(/Money\s*(In|Out)\s*\(£\)\s*blank/i);
+    if (blank) { dir = blank[1].toLowerCase() === "in" ? "out" : "in"; continue; }
+    if (/^Date\.?\s+Description/i.test(line)) {
+      const hasIn = /Money\s*In/i.test(line), hasOut = /Money\s*Out/i.test(line);
+      if (hasIn !== hasOut) dir = hasOut ? "out" : "in";
+      continue;
+    }
+    const m = line.match(VALUE_LINE);
+    if (!m) continue;
+    let rest = m[2];
+    // Amounts sometimes wrap onto the next line.
+    while (i + 1 < lines.length && /^-?£?[\d,]+\.\d{2}\.?$/.test(lines[i + 1].trim())) rest += "  " + lines[++i].trim();
+    const segs = rest.replace(/\.\s*$/, "").split(/\.\s+/).map((x) => x.trim()).filter(Boolean);
+    const money = [];
+    while (segs.length && MONEY_SEG.test(segs.at(-1))) money.unshift(segs.pop());
+    if (!money.length) continue;
+    const type = segs.length > 1 && /^[A-Z]{2,4}$/.test(segs.at(-1)) ? segs.pop() : "";
+    const desc = segs.join(". ");
+    const date = parseDate(m[1]);
+    if (!date || !desc) continue;
+    const amt = Math.abs(Math.round(parseFloat(money[0].replace(/[£,]/g, "")) * 100));
+    const balance = money.length > 1 ? Math.round(parseFloat(money[1].replace(/[£,]/g, "")) * 100) : null;
+    out.push({ date, amt, balance, dir, description: maskSensitive(desc), type });
+    dir = null;
+  }
+  if (!out.length) return [];
+  // Anything without a direction: use the change in balance, then the type.
+  let prev = null;
+  return out.map((t) => {
+    let sign = t.dir === "in" ? 1 : t.dir === "out" ? -1 : 0;
+    if (!sign && prev !== null && t.balance !== null) {
+      if (Math.abs(prev - t.amt - t.balance) <= 1) sign = -1;
+      else if (Math.abs(prev + t.amt - t.balance) <= 1) sign = 1;
+    }
+    if (!sign) sign = IN_CODES.test(t.type) ? 1 : -1;
+    if (t.balance !== null) prev = t.balance;
+    return { date: t.date, pence: sign * t.amt, description: t.description, type: t.type };
+  });
+}
+
 export function readBankPdf(lines, accountId) {
+  const lloyds = readLloydsRows(lines);
+  if (lloyds.length) return finishPdf(lloyds, accountId, fullDates(lines).at(-1));
   const labelled = readLabelledRows(lines);
   if (labelled.length) return finishPdf(labelled, accountId, fullDates(lines).at(-1));
   const dates = fullDates(lines);
