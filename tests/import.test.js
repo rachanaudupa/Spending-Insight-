@@ -140,3 +140,35 @@ test("Lloyds -> Monzo counts as a transfer even with only the Lloyds statement",
   assert.equal(list[0].kind, "transfer");
   assert.equal(list[1].kind, "spend");
 });
+
+test("Monzo Flex: a flexed purchase is counted once, on Flex, with the shop name", () => {
+  const main = `Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency,Notes and #tags,Address,Receipt,Description,Category split,Money Out,Money In
+tx_1,07/11/2026,10:00:00,Card payment,LUXURYNAILS LEYTONSTONE,,Personal care,-10.00,GBP,-10.00,GBP,,,,LUXURYNAILS,,-10.00,
+tx_2,07/11/2026,10:05:00,Flex,,,General,10.00,GBP,10.00,GBP,,,,,,,10.00`;
+  const flex = `Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency,Notes and #tags,Address,Receipt,Description,Category split,Money Out,Money In
+tx_9,07/11/2026,10:05:00,Card payment,,,,-10.00,GBP,-10.00,GBP,,,,,,-10.00,
+tx_10,07/11/2026,10:05:00,Interest,,,,-0.30,GBP,-0.30,GBP,,,,,,-0.30,`;
+  const list = [];
+  mergeTransactions(list, readStatement(main, "monzo", accounts).transactions);
+  mergeTransactions(list, readStatement(flex, "monzo-flex", accounts).transactions);
+  classifyAll(list, accounts);
+  const nails = list.find((t) => t.accountId === "monzo" && t.pence === -1000);
+  const credit = list.find((t) => t.accountId === "monzo" && t.pence === 1000);
+  const flexBuy = list.find((t) => t.accountId === "monzo-flex" && t.pence === -1000);
+  assert.equal(credit.accountId, "monzo", "money put back stays in the main account");
+  assert.equal(credit.kind, "transfer");
+  assert.equal(nails.kind, "transfer");
+  assert.equal(flexBuy.kind, "spend");
+  assert.equal(flexBuy.description, "LUXURYNAILS LEYTONSTONE");
+  const withData = new Set(list.map((t) => t.accountId));
+  const spent = list.filter((t) => countsAsSpending(t, withData)).reduce((s, t) => s - t.pence, 0);
+  assert.equal(spent, 1030, "£10 nails + 30p interest, counted once");
+  assert.equal(list.find((t) => t.pence === -30).description, "Interest");
+});
+
+test("same amount on a card isn't assumed to be a repayment", () => {
+  const list = [{ key: "a", accountId: "monzo", date: "2026-11-07", pence: -1000, description: "PRET A MANGER", type: "Card payment" },
+                { key: "b", accountId: "capital-one", date: "2026-11-07", pence: 1000, description: "REFUND ZARA", type: "" }];
+  classifyAll(list, accounts);
+  assert.equal(list[0].kind, "spend");
+});

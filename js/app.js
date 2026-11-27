@@ -474,12 +474,15 @@ function txItem(t, { editable = false } = {}) {
       await vault.save();
       renderTxList();
     });
+    if (t.movedToFlex) meta.append(" ", el("span", "tx-kind", "Moved to Flex, counted there"));
     const wrap = el("div", "tx-selects");
     wrap.append(csel, sel);
     main.append(wrap);
   } else if (t.category && t.kind === "spend") {
     const tag = el("span", "tx-kind", t.category);
     meta.append(" ", tag);
+  } else if (t.movedToFlex) {
+    meta.append(" ", el("span", "tx-kind", "Moved to Flex"));
   } else if (t.kind && t.kind !== "spend" && t.kind !== "income") {
     const tag = document.createElement("span");
     tag.className = "tx-kind";

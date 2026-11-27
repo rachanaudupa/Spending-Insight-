@@ -119,6 +119,8 @@ export function readStatement(text, accountId, accounts, opts = {}) {
   const { h, m } = mapHeaders(rows[hi]);
   if (m.description === -1) m.description = findCol(h, ["reference", "notes"]);
   const source = detectSource(h);
+  const altCols = ["description", "transaction description", "notes and #tags", "notes", "reference", "details", "merchant"]
+    .map((n) => h.indexOf(n)).filter((i) => i !== -1 && i !== m.description);
   const account = accounts.find((a) => a.id === accountId);
   const singleAmount = m.amount !== -1;
 
@@ -143,9 +145,15 @@ export function readStatement(text, accountId, accounts, opts = {}) {
     }
     const type = get("type");
     const category = get("category");
-    const description = maskSensitive(get("description")) || "(no description)";
+    // Use the merchant name; if it's empty, fall back to the bank's own text.
+    let text = get("description");
+    for (const idx of altCols) if (!text) text = (row[idx] ?? "").trim();
+    const description = maskSensitive(text) || (type ? type : "(no description)");
     let acct = accountId;
-    if (source === "monzo" && accountId === "monzo" && isFlexRow(type, category, description)) acct = "monzo-flex";
+    // Purchases paid with Monzo Flex belong to Flex. (Money Monzo puts back
+    // into the main account when you "flex" something stays there and is
+    // treated as an internal move.)
+    if (source === "monzo" && accountId === "monzo" && pence < 0 && isFlexRow(type, category, description)) acct = "monzo-flex";
     parsed.push({ date, pence, description, bankCategory: category, type, sourceId: get("id"), accountId: acct });
   }
 

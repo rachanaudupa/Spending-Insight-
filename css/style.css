@@ -143,7 +143,7 @@ label.check input { width:auto; margin-top:4px; }
 .tx-amt.in { color:var(--ok); }
 .tx-kind { font-size:.72rem; padding:1px 7px; border-radius:999px; background:var(--bg); color:var(--muted); white-space:nowrap; }
 .tx-selects { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
-.tx-selects select { width:auto; margin:0; padding:5px 10px; font-size:.85rem; border-radius:999px; background:var(--accent-soft); color:var(--accent); border:0; }
+.tx-selects select { display:inline-block; width:auto; max-width:60%; flex:0 1 auto; margin:0; padding:5px 10px; font-size:.85rem; border-radius:999px; background:var(--accent-soft); color:var(--accent); border:0; }
 #tx-search { margin:0 0 8px; }
 .filter-row { display:flex; gap:8px; }
 .filter-row select { margin:0; }

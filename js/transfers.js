@@ -30,6 +30,7 @@ export function classifyAll(transactions, accounts) {
   for (const t of transactions) {
     delete t.pairKey;
     delete t.repaysAccount;
+    delete t.movedToFlex;
     t.kind = t.pence < 0 ? "spend" : kindOf[t.accountId] === "credit" ? "refund" : "income";
   }
 
@@ -37,6 +38,31 @@ export function classifyAll(transactions, accounts) {
   for (const t of transactions) {
     if (t.accountId === "monzo" && (/pot transfer/i.test(t.type) || (POT.test(t.description) && TRANSFER_WORDS.test(t.type + " " + t.description)))) {
       t.kind = "transfer";
+    }
+  }
+
+  // 1b. Monzo Flex. When you "flex" a purchase, Monzo puts the money back in
+  //     your main account and the purchase moves to Flex. Count it once, on Flex,
+  //     and give the Flex line the shop's name if it has none.
+  const near = (a, b) => Math.abs(dayNum(a.date) - dayNum(b.date)) <= 3;
+  const isFlexText = (t) => /\bflex\b/i.test(t.type + " " + t.description + " " + (t.bankCategory || ""));
+  const flexCredits = transactions.filter((t) => t.accountId === "monzo" && t.pence > 0 && isFlexText(t));
+  const flexDebits = transactions.filter((t) => t.accountId === "monzo-flex" && t.pence < 0);
+  const poor = (d) => !d || d === "(no description)" || /^(flex|card payment|purchase|monzo flex)$/i.test(d.trim());
+  const usedFlex = new Set();
+  for (const c of flexCredits) c.kind = "transfer";
+  for (const p of transactions) {
+    if (p.accountId !== "monzo" || p.pence >= 0 || isFlexText(p)) continue;
+    const credit = flexCredits.find((c) => !usedFlex.has(c) && c.pence === -p.pence && near(c, p));
+    const debit = flexDebits.find((d) => !usedFlex.has(d) && d.pence === p.pence && near(d, p) && (credit || poor(d.description)));
+    if (!credit && !debit) continue;
+    p.kind = "transfer";
+    p.movedToFlex = true;
+    if (credit) usedFlex.add(credit);
+    if (debit) {
+      usedFlex.add(debit);
+      if (poor(debit.description)) debit.description = p.description;
+      debit.bankCategory ||= p.bankCategory;
     }
   }
 
@@ -53,8 +79,7 @@ export function classifyAll(transactions, accounts) {
       if (gap > 4) continue;
       const looksInternal =
         TRANSFER_WORDS.test(o.description + " " + o.type) || TRANSFER_WORDS.test(i.description + " " + i.type) ||
-        providerIn(o.description).includes(i.accountId) || providerIn(i.description).includes(o.accountId) ||
-        kindOf[i.accountId] === "credit";
+        providerIn(o.description).includes(i.accountId) || providerIn(i.description).includes(o.accountId);
       if (!looksInternal) continue;
       if (!best || gap < best.gap) best = { i, gap };
     }
