@@ -77,106 +77,149 @@
     </section>
 
     <section id="view-app" hidden>
-      <nav class="tabs">
-        <button data-tab="home" class="tab active">Home</button>
-        <button data-tab="import" class="tab">Add statement</button>
-        <button data-tab="advice" class="tab">Advice</button>
-        <button data-tab="tx" class="tab">Transactions</button>
-        <button data-tab="settings" class="tab">Settings</button>
-      </nav>
-
-      <div id="tab-home" class="card">
-        <h1 id="home-title">This month</h1>
-        <div class="stats">
-          <div class="stat"><div class="stat-label">Spent</div><div class="stat-value" id="home-spent">£0</div></div>
-          <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="home-income">£0</div></div>
-        </div>
-        <p class="muted" id="home-note"></p>
-        <div id="home-goal" class="goal-mini" hidden></div>
-        <div id="home-budgets"></div>
-        <h2>Accounts</h2>
-        <ul id="account-list" class="account-list"></ul>
-        <p class="muted" id="tx-count"></p>
-      </div>
-
-      <div id="tab-import" class="card" hidden>
-        <h1>Add a statement</h1>
-        <p class="muted">Download a statement as a <strong>CSV</strong> file from your banking app or website, then pick it here. The file is read on this phone only.</p>
-        <label>Which account is it from?
-          <select id="imp-account"></select></label>
-        <label>Statement file
-          <input type="file" id="imp-file" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel"></label>
-        <p class="error" id="imp-error" role="alert"></p>
-
-        <div id="imp-preview" hidden>
-          <h2>Check before adding</h2>
-          <p id="imp-summary"></p>
-          <p class="warn" id="imp-flex" hidden></p>
-          <label class="check" id="imp-flip-row" hidden><input type="checkbox" id="imp-flip"> Swap money in and out <small>(tick this if your purchases below show as green money in)</small></label>
-          <ul id="imp-sample" class="tx-list"></ul>
-          <button type="button" id="imp-confirm">Add transactions</button>
-          <button type="button" class="secondary" id="imp-cancel">Cancel</button>
+      <!-- HOME -->
+      <div id="tab-home">
+        <div class="card hero" id="home-goal">
+          <div class="hero-top"><span class="hero-icon">💍</span><span id="hg-name">Wedding fund</span></div>
+          <div class="hero-amount"><span id="hg-progress">£0</span> <span class="hero-of" id="hg-target">of £6,000</span></div>
+          <div class="meter big"><span id="hg-bar"></span></div>
+          <div class="hero-foot"><span class="chip" id="hg-chip">Add statements to see</span><span class="muted" id="hg-when"></span></div>
         </div>
 
-        <div id="imp-done" hidden>
-          <p class="ok" id="imp-done-text"></p>
-          <p>Now save a backup so you don't lose this if anything happens to your phone.</p>
-          <button type="button" id="imp-backup">Save encrypted backup</button>
-          <button type="button" class="secondary" id="imp-another">Add another statement</button>
-        </div>
-      </div>
-
-      <div id="tab-advice" hidden>
         <div class="card">
-          <h1 id="goal-title">Wedding fund</h1>
+          <div class="card-head"><h2 id="home-title">This month</h2><span class="muted small" id="home-sub"></span></div>
+          <div class="stats">
+            <div class="stat"><div class="stat-label">Spent</div><div class="stat-value" id="home-spent">£0</div></div>
+            <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="home-income">£0</div></div>
+            <div class="stat"><div class="stat-label">Left over</div><div class="stat-value" id="home-left">£0</div></div>
+          </div>
+          <p class="muted small" id="home-note"></p>
+          <ul id="home-cats" class="bars"></ul>
+        </div>
+
+        <div class="card" id="home-budgets-card" hidden>
+          <h2>Budgets</h2>
+          <div id="home-budgets"></div>
+        </div>
+
+        <div class="card">
+          <h2>Accounts</h2>
+          <ul id="account-list" class="account-list"></ul>
+          <p class="muted small" id="tx-count"></p>
+        </div>
+      </div>
+
+      <!-- ADD STATEMENT -->
+      <div id="tab-import" hidden>
+        <div class="card">
+          <h1>Add a statement</h1>
+          <p class="muted">Download a statement as a <strong>CSV</strong> file from your banking app, then pick it here. Any dates are fine, including 2025. The file is only read on this phone.</p>
+          <label>Which account is it from?
+            <select id="imp-account"></select></label>
+          <label>Statement file
+            <input type="file" id="imp-file" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel"></label>
+          <p class="error" id="imp-error" role="alert"></p>
+
+          <div id="imp-preview" hidden>
+            <h2>Check before adding</h2>
+            <p id="imp-summary"></p>
+            <p class="warn" id="imp-flex" hidden></p>
+            <label class="check" id="imp-flip-row" hidden><input type="checkbox" id="imp-flip"> Swap money in and out <small>(tick this if your purchases below show as green money in)</small></label>
+            <ul id="imp-sample" class="tx-list"></ul>
+            <div class="btn-row">
+              <button type="button" id="imp-confirm">Add transactions</button>
+              <button type="button" class="secondary" id="imp-cancel">Cancel</button>
+            </div>
+          </div>
+
+          <div id="imp-done" hidden>
+            <p class="ok" id="imp-done-text"></p>
+            <p>Now save a backup so you don't lose this if anything happens to your phone.</p>
+            <div class="btn-row">
+              <button type="button" id="imp-backup">Save encrypted backup</button>
+              <button type="button" class="secondary" id="imp-another">Add another</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Your statements</h2>
+          <p class="muted small">To replace a statement, delete that account's transactions here, then add the file again.</p>
+          <ul id="stmt-list" class="stmt-list"></ul>
+          <button type="button" class="danger-link" id="wipe-all" hidden>Delete all transactions</button>
+        </div>
+      </div>
+
+      <!-- ADVICE -->
+      <div id="tab-advice" hidden>
+        <div class="card hero">
+          <div class="hero-top"><span class="hero-icon">💍</span><span id="goal-title">Wedding fund</span></div>
           <div id="goal-body"></div>
           <details id="goal-edit">
             <summary>Change goal</summary>
             <label>Goal name <input type="text" id="goal-name" maxlength="40"></label>
             <label>Amount needed (£) <input type="number" id="goal-target" min="0" step="50" inputmode="decimal"></label>
             <label>Needed by <input type="date" id="goal-date"></label>
-            <label>Already saved for it (£) <input type="number" id="goal-saved" min="0" step="10" inputmode="decimal"></label>
-            <p class="muted" id="goal-pot-hint"></p>
+            <label>Saved for it so far (£) <small>(money put aside, not yet spent)</small>
+              <input type="number" id="goal-saved" min="0" step="10" inputmode="decimal"></label>
+            <p class="muted small" id="goal-pot-hint"></p>
             <button type="button" id="goal-save">Save goal</button>
           </details>
         </div>
 
         <div class="card">
-          <h2 class="first">Ways to save</h2>
-          <p class="muted" id="tips-note"></p>
+          <div class="hero-top"><span class="hero-icon">🎓</span><span>Education loan</span></div>
+          <div id="loan-body"></div>
+          <details id="loan-edit">
+            <summary>Loan details</summary>
+            <label>Amount still owed (₹) <input type="number" id="loan-balance" min="0" step="1000" inputmode="decimal"></label>
+            <label>Interest rate (% a year) <input type="number" id="loan-rate" min="0" max="40" step="0.05" inputmode="decimal"></label>
+            <label>Rupees per £1 <small>(today's rate, e.g. from Google)</small>
+              <input type="number" id="loan-fx" min="1" step="0.1" inputmode="decimal"></label>
+            <button type="button" id="loan-save">Save loan details</button>
+          </details>
+        </div>
+
+        <div class="card">
+          <h2>Ways to save</h2>
+          <p class="muted small" id="tips-note"></p>
           <ul id="tips" class="tips"></ul>
         </div>
 
         <div class="card">
-          <h2 class="first">Where your money goes</h2>
-          <p class="muted" id="cats-note"></p>
+          <h2>Where your money goes</h2>
+          <p class="muted small" id="cats-note"></p>
           <ul id="cats" class="bars"></ul>
         </div>
 
         <div class="card">
-          <h2 class="first">Regular payments</h2>
-          <p class="muted" id="recurring-note"></p>
+          <h2>Regular payments</h2>
+          <p class="muted small" id="recurring-note"></p>
           <ul id="recurring" class="tx-list"></ul>
         </div>
 
         <div class="card">
-          <h2 class="first">Monthly budgets</h2>
-          <p class="muted">Set a limit for any category. You'll get a warning on the Home tab when you're close.</p>
+          <h2>Monthly budgets</h2>
+          <p class="muted small">Set a limit for any category. The Home screen warns you when you're getting close.</p>
           <button type="button" class="secondary" id="budget-suggest">Suggest budgets for me</button>
           <ul id="budgets" class="budget-edit"></ul>
         </div>
 
         <div class="card">
-          <h2 class="first">Month by month</h2>
+          <h2>Month by month</h2>
           <table class="months"><thead><tr><th>Month</th><th>Spent</th><th>Came in</th><th>Left over</th></tr></thead><tbody id="months"></tbody></table>
         </div>
       </div>
 
+      <!-- TRANSACTIONS -->
       <div id="tab-tx" class="card" hidden>
         <h1>Transactions</h1>
         <input type="search" id="tx-search" placeholder="Search, e.g. Tesco" autocomplete="off">
-        <select id="tx-account"></select>
-        <p class="muted" id="tx-summary"></p>
+        <div class="filter-row">
+          <select id="tx-account"></select>
+          <select id="tx-category"></select>
+        </div>
+        <p class="muted small" id="tx-summary"></p>
         <ul id="tx-list" class="tx-list"></ul>
       </div>
 
@@ -208,6 +251,14 @@
         </form>
         <p class="muted">Old backup files still open with the password they were saved with.</p>
       </div>
+
+      <nav class="tabbar" aria-label="Sections">
+        <button data-tab="home" class="tab active"><span class="ti">🏠</span>Home</button>
+        <button data-tab="advice" class="tab"><span class="ti">💡</span>Advice</button>
+        <button data-tab="import" class="tab"><span class="ti">➕</span>Add</button>
+        <button data-tab="tx" class="tab"><span class="ti">📋</span>Spending</button>
+        <button data-tab="settings" class="tab"><span class="ti">⚙️</span>Settings</button>
+      </nav>
     </section>
   </main>
   <script type="module" src="js/app.js"></script>

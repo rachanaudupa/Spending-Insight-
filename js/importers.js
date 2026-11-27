@@ -184,13 +184,13 @@ export function readStatement(text, accountId, accounts, opts = {}) {
 }
 
 /** Merge new transactions into the existing list. Returns counts. */
-export function mergeTransactions(existing, incoming, importedAt = new Date().toISOString()) {
+export function mergeTransactions(existing, incoming, importedAt = new Date().toISOString(), importId = undefined) {
   const keys = new Set(existing.map((t) => t.key));
   let added = 0;
   for (const t of incoming) {
     if (keys.has(t.key)) continue;
     keys.add(t.key);
-    existing.push({ ...t, importedAt });
+    existing.push({ ...t, importedAt, ...(importId ? { importId } : {}) });
     added++;
   }
   existing.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));

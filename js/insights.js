@@ -107,18 +107,42 @@ export function monthsBetween(fromIso, toIso) {
   return Math.max(0, (toDay(toIso) - toDay(fromIso)) / 30.44);
 }
 
-/** How a savings goal is going. All amounts in pence. */
-export function goalStatus(goal, avg, todayIso) {
-  const remaining = Math.max(0, goal.target - (goal.saved || 0));
+/** Wedding money already paid out (category "Wedding"), in pence. */
+export function weddingPaid(txs, withData) {
+  return txs.filter((t) => t.category === "Wedding").reduce((s, t) => s + spendValue(t, withData), 0);
+}
+
+/**
+ * How a savings goal is going. All amounts in pence.
+ * `paid` is money already spent on the goal itself (e.g. wedding payments),
+ * which counts as progress. Monthly goal spending is not counted against what
+ * you can put aside, because that money is going to the goal.
+ */
+export function goalStatus(goal, avg, todayIso, paid = 0) {
+  const progress = (goal.saved || 0) + paid;
+  const remaining = Math.max(0, goal.target - progress);
   const monthsLeft = monthsBetween(todayIso, goal.date);
   const perMonthNeeded = monthsLeft > 0 ? remaining / Math.max(monthsLeft, 0.5) : remaining;
-  const canSave = avg.income - avg.spent;
+  const canSave = avg.income - avg.spent + (avg.byCat?.Wedding || 0);
   return {
-    remaining, monthsLeft, perMonthNeeded, canSave,
+    progress, paid, remaining, monthsLeft, perMonthNeeded, canSave,
     onTrack: remaining === 0 || canSave >= perMonthNeeded,
     gap: Math.max(0, perMonthNeeded - canSave),
     done: remaining === 0,
   };
+}
+
+/**
+ * Loan payoff at a fixed monthly payment. Returns months to clear and total
+ * interest, or null if the payment doesn't cover the interest.
+ */
+export function loanPayoff(balance, annualRatePct, monthlyPayment) {
+  if (!(balance > 0) || !(monthlyPayment > 0)) return null;
+  const r = (annualRatePct || 0) / 100 / 12;
+  if (r === 0) return { months: Math.ceil(balance / monthlyPayment), interest: 0 };
+  if (monthlyPayment <= balance * r) return null;
+  const months = -Math.log(1 - (r * balance) / monthlyPayment) / Math.log(1 + r);
+  return { months: Math.ceil(months), interest: Math.max(0, monthlyPayment * months - balance) };
 }
 
 // How much of each category is realistic to cut, and how to say it.
@@ -168,17 +192,19 @@ export function buildTips({ avg, recurring, txs, withData, goal, todayIso }) {
     });
   }
 
-  if (avg.spent > avg.income && avg.income > 0) {
+  // Wedding payments are planned and come from the goal, so leave them out here.
+  const everyday = avg.spent - (avg.byCat?.Wedding || 0);
+  if (everyday > avg.income && avg.income > 0) {
     tips.push({
       kind: "warning", monthlySaving: 0,
-      text: `On average you spend £${Math.round((avg.spent - avg.income) / 100)} a month more than comes in. Fixing this comes first.`,
+      text: `Not counting wedding payments, you spend about £${Math.round((everyday - avg.income) / 100)} a month more than comes in. Fixing this comes first.`,
     });
   }
 
   tips.sort((a, b) => (b.kind === "warning") - (a.kind === "warning") || b.monthlySaving - a.monthlySaving);
 
   if (goal) {
-    const st = goalStatus(goal, avg, todayIso);
+    const st = goalStatus(goal, avg, todayIso, 0);
     const months = Math.max(st.monthsLeft, 0);
     for (const t of tips) t.byGoal = Math.round(t.monthlySaving * months);
   }
@@ -198,10 +224,13 @@ export function budgetStatus(budgets, monthSum, dayOfMonth, daysInMonth) {
 }
 
 /** Suggested budgets: recent average minus the realistic cut, rounded to £5. */
+// Fixed or planned costs: no point setting a "limit" on these.
+const NO_BUDGET = new Set(["Rent & housing", "Bills & utilities", "Wedding", "Education loan", "Sent to India", "Phone & internet", "Fees & interest", "Other"]);
+
 export function suggestBudgets(avg) {
   const out = {};
   for (const [cat, monthly] of Object.entries(avg.byCat)) {
-    if (monthly < 1000) continue;
+    if (monthly < 2000 || NO_BUDGET.has(cat)) continue;
     const cut = CUTS.find((c) => c[0] === cat)?.[1] ?? 0;
     out[cat] = Math.max(500, Math.round((monthly * (1 - cut)) / 500) * 500);
   }

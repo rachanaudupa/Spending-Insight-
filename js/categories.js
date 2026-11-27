@@ -5,11 +5,25 @@ export const CATEGORIES = [
   "Groceries", "Eating out", "Takeaways & delivery", "Coffee & snacks", "Transport", "Car & fuel",
   "Shopping", "Clothes & beauty", "Bills & utilities", "Phone & internet", "Rent & housing",
   "Subscriptions", "Entertainment", "Health & fitness", "Travel & holidays", "Gifts & charity",
-  "Wedding", "Cash", "Fees & interest", "Other",
+  "Wedding", "Education loan", "Sent to India", "Cash", "Fees & interest", "Other",
 ];
+
+export const CATEGORY_ICON = {
+  "Groceries": "🛒", "Eating out": "🍽️", "Takeaways & delivery": "🥡", "Coffee & snacks": "☕", "Transport": "🚇",
+  "Car & fuel": "⛽", "Shopping": "🛍️", "Clothes & beauty": "👗", "Bills & utilities": "💡", "Phone & internet": "📱",
+  "Rent & housing": "🏠", "Subscriptions": "🔁", "Entertainment": "🎬", "Health & fitness": "💪", "Travel & holidays": "✈️",
+  "Gifts & charity": "🎁", "Wedding": "💍", "Education loan": "🎓", "Sent to India": "🇮🇳", "Cash": "💷",
+  "Fees & interest": "⚠️", "Other": "•",
+};
+
+// Money transfer services. What a transfer is for (wedding, loan...) can't be
+// told from the provider, so these are sorted one by one, never by "same shop" rules.
+export const REMITTANCE = /\bwise\b|transferwise|remitly|western union|worldremit|xoom|instarem|lycamoney|ria money|moneygram|azimo|taptap send|sendwave|paysend|skrill|\bicici\b|\bsbi\b|state bank of india|hdfc|axis bank|kotak|money2india|\binr\b/i;
 
 // Built-in rules: first match wins. Words are matched against the description.
 const RULES = [
+  ["Sent to India", REMITTANCE],
+  ["Education loan", /education loan|student loan|credila|avanse|hdfc credila|auxilo|incred|prodigy finance|mpower|leap finance/i],
   ["Wedding", /\bwedding|bridal|bride|florist|venue hire|photograph/i],
   ["Takeaways & delivery", /deliveroo|uber ?eats|just ?eat|domino|papa john|pizza hut|kfc|mcdonald|burger king|five guys|nando/i],
   ["Coffee & snacks", /costa|starbucks|pret|caffe nero|greggs|coffee|cafe\b|bakery|black sheep/i],
@@ -73,6 +87,7 @@ export function categoriseAll(transactions, userRules = {}) {
 /** Remember a correction: this transaction, and others from the same place. */
 export function learnCategory(t, category, userRules) {
   t.categoryByUser = category;
+  if (REMITTANCE.test(t.description)) return; // each transfer can be for something different
   const key = merchantKey(t.description);
   if (key) userRules[key] = category;
 }

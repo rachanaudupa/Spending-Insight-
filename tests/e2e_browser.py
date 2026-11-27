@@ -139,10 +139,10 @@ def main():
         page.locator("#goal-edit summary").click()
         page.fill("#goal-saved", "500")
         page.click("#goal-save")
-        expect(page.locator("#goal-body")).to_contain_text("£500 saved")
+        expect(page.locator("#goal-body")).to_contain_text("£500 put aside")
         check("goal can be updated", True)
         page.click("[data-tab=home]")
-        check("home shows goal status", page.locator("#home-goal").is_visible())
+        check("home shows goal status", page.locator("#hg-chip").inner_text() != "Add statements to see")
         page.click("[data-tab=tx]")
         page.fill("#tx-search", "boots")
         page.locator("#tx-list select").first.select_option("Health & fitness")
@@ -150,6 +150,19 @@ def main():
         page.fill("#tx-search", "")
         tx_text = page.locator("#tx-list").inner_text()
         check("card and account numbers are hidden", "4929123412341234" not in tx_text and "****1234" in tx_text)
+
+        # Delete a statement and add it again
+        page.click("[data-tab=import]")
+        cap = page.locator("#stmt-list button[aria-label='Delete all Capital One transactions']")
+        cap.click(); cap.click()
+        expect(page.locator("#stmt-list")).to_contain_text("nothing added yet")
+        page.click("#imp-another") if page.locator("#imp-another").is_visible() else None
+        page.select_option("#imp-account", "capital-one")
+        page.set_input_files("#imp-file", str(fixtures / "capitalone.csv"))
+        expect(page.locator("#imp-confirm")).to_have_text("Add 4 transactions")
+        page.click("#imp-confirm")
+        expect(page.locator("#imp-done")).to_be_visible()
+        check("a statement can be deleted and added again", True)
 
         stored2 = page.evaluate("""() => new Promise((res) => {
             const r = indexedDB.open('spending-insights');

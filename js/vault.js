@@ -29,7 +29,12 @@ function freshData() {
     goal: defaultGoal(),
     budgets: {},
     categoryRules: {},
+    loan: defaultLoan(),
   };
+}
+
+function defaultLoan() {
+  return { name: "Education loan", balanceInr: 1_650_000, ratePct: null, inrPerGbp: null };
 }
 
 function defaultGoal() {
@@ -43,6 +48,7 @@ function migrate(data) {
   data.goal ??= defaultGoal();
   data.budgets ??= {};
   data.categoryRules ??= {};
+  data.loan ??= defaultLoan();
   data.schemaVersion = SCHEMA_VERSION;
   return data;
 }

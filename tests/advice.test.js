@@ -120,3 +120,32 @@ test("budgets warn early and when over", () => {
   assert.equal(sug["Takeaways & delivery"], 10000);
   assert.equal(sug.Groceries, 25000);
 });
+
+test("money sent to India is sorted one by one, never by shop rule", () => {
+  assert.equal(categorise({ description: "WISE PAYMENTS LTD" }), "Sent to India");
+  assert.equal(categorise({ description: "Remitly" }), "Sent to India");
+  assert.equal(categorise({ description: "Taste of India restaurant" }), "Eating out");
+  const rules = {};
+  const a = { description: "WISE PAYMENTS LTD" };
+  learnCategory(a, "Wedding", rules);
+  assert.equal(a.categoryByUser, "Wedding");
+  assert.deepEqual(rules, {}, "next Wise transfer must not be assumed to be wedding");
+});
+
+test("wedding payments count towards the goal and not against leftover", async () => {
+  const { weddingPaid, loanPayoff } = await import("../js/insights.js");
+  const txs = [
+    { key: "a", date: "2026-10-05", pence: -100000, description: "Wise", accountId: "monzo", kind: "spend", category: "Wedding" },
+    { key: "b", date: "2026-10-01", pence: 250000, description: "Salary", accountId: "monzo", kind: "income", category: "Other" },
+  ];
+  assert.equal(weddingPaid(txs, new Set(["monzo"])), 100000);
+  const avg = { income: 250000, spent: 200000, byCat: { Wedding: 100000 } };
+  const st = goalStatus({ target: 600000, date: "2027-02-01", saved: 0 }, avg, "2026-11-27", 100000);
+  assert.equal(st.remaining, 500000);
+  assert.equal(st.canSave, 150000);
+
+  // ₹16.5 lakh at 10%, ₹105/£ -> ~£15,714. £300/month.
+  const r = loanPayoff((1650000 / 105) * 100, 10, 30000);
+  assert.ok(r.months > 60 && r.months < 80, String(r.months));
+  assert.equal(loanPayoff(1000000, 12, 5000), null, "payment below interest");
+});
