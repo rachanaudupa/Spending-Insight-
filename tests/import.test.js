@@ -111,3 +111,18 @@ test("your own correction always wins", () => {
   classifyAll(list, accounts);
   assert.equal(list[3].kind, "transfer");
 });
+
+test("Monzo Flex's own export (Monzo layout) goes to Monzo Flex", () => {
+  const flex = `Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency,Notes and #tags,Address,Receipt,Description,Category split,Money Out,Money In
+tx_f1,01/11/2026,10:00:00,Card payment,Currys,,Shopping,-300.00,GBP,-300.00,GBP,,,,CURRYS,,-300.00,
+tx_f2,20/11/2026,10:00:00,Flex repayment,Monzo,,Transfers,100.00,GBP,100.00,GBP,,,,Flex repayment,,,100.00`;
+  const r = readStatement(flex, "monzo-flex", accounts);
+  assert.equal(r.source, "monzo");
+  assert.ok(r.transactions.every((t) => t.accountId === "monzo-flex"));
+  assert.equal(r.transactions[0].pence, -30000);
+  const list = [];
+  mergeTransactions(list, r.transactions);
+  classifyAll(list, accounts);
+  assert.equal(list.find((t) => t.description === "Currys").kind, "spend");
+  assert.equal(list.find((t) => t.description === "Monzo").kind, "repayment");
+});

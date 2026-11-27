@@ -419,7 +419,7 @@ function showPreview() {
   const r = readStatement(text, accountId, vault.data.accounts, { flipSign: flip });
   if (r.error) { $("imp-error").textContent = r.error; pending = null; return; }
   if (!r.transactions.length) { $("imp-error").textContent = "I couldn't find any transactions in that file."; pending = null; return; }
-  if (accountId !== "monzo" && r.source === "monzo") { $("imp-error").textContent = "This looks like a Monzo statement. Choose Monzo as the account."; pending = null; return; }
+  if (accountId !== "monzo" && accountId !== "monzo-flex" && r.source === "monzo") { $("imp-error").textContent = "This looks like a Monzo statement. Choose Monzo as the account."; pending = null; return; }
   if (accountId !== "lloyds" && r.source === "lloyds") { $("imp-error").textContent = "This looks like a Lloyds statement. Choose Lloyds as the account."; pending = null; return; }
   pending.result = r;
   const existing = new Set(vault.data.transactions.map((t) => t.key));
@@ -622,8 +622,10 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js", { scope: "./" }).then((reg) => reg.update()).catch(() => {});
   // A new version of the app arrived: switch to it straight away, unless
   // you're in the middle of using it (then it applies next time it locks).
+  const hadController = Boolean(navigator.serviceWorker.controller); // false on first install
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!vault.unlocked) location.reload();
+    const idleOnLockScreen = !$("view-unlock").hidden && $("unlock-pw").value === "";
+    if (hadController && idleOnLockScreen) location.reload();
   });
 }
 $("install-banner").hidden = isInstalled();
