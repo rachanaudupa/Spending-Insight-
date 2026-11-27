@@ -1,0 +1,177 @@
+"""End-to-end check in a real browser (developer use).
+
+Run:  pip install playwright && python tests/e2e_browser.py
+Serves the app on 127.0.0.1, drives it with Chrome in iPhone mode, and checks
+security behaviour: no outside requests, data unreadable at rest, offline
+start-up, auto-lock, backup and restore.
+"""
+import functools
+import http.server
+import json
+import os
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+PW = "correct horse battery"
+CHROME = os.environ.get("CHROME", "/usr/bin/google-chrome")
+
+
+def serve():
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+    handler = functools.partial(Quiet, directory=str(ROOT))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}/"
+
+
+def main():
+    srv, url = serve()
+    origin = url.rstrip("/")
+    outside = []
+    results = []
+
+    def check(name, cond):
+        results.append((name, bool(cond)))
+        print(("PASS " if cond else "FAIL ") + name)
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        iphone = p.devices["iPhone 13"]
+        iphone = {k: v for k, v in iphone.items() if k != "default_browser_type"}
+        ctx = browser.new_context(**iphone, accept_downloads=True)
+        # Any outside request that actually completed would be a leak. (The test
+        # itself deliberately *tries* two outside requests below, which must fail.)
+        is_outside = lambda r: not r.url.startswith((origin, "blob:", "data:"))
+        ctx.on("requestfinished", lambda r: outside.append(r.url) if is_outside(r) else None)
+        ctx.on("request", lambda r: outside.append(r.url) if is_outside(r) and "example.com" not in r.url else None)
+        page = ctx.new_page()
+        console_errors = []
+        page.on("pageerror", lambda e: console_errors.append(str(e)))
+
+        page.goto(url)
+        expect(page.locator("#view-setup")).to_be_visible()
+        check("install banner shown when opened in the browser, not from Home Screen", page.locator("#install-banner").is_visible())
+
+        page.fill("#setup-pw", "short")
+        page.fill("#setup-pw2", "short")
+        page.click("#setup-form button[type=submit]")
+        check("short password refused", page.locator("#view-setup").is_visible())
+
+        page.fill("#setup-pw", PW)
+        page.fill("#setup-pw2", PW)
+        page.click("#setup-form button[type=submit]")
+        expect(page.locator("#view-app")).to_be_visible(timeout=20000)
+        check("vault created and unlocked, 5 accounts shown", page.locator("#account-list li").count() == 5)
+
+        stored = page.evaluate("""() => new Promise((res) => {
+            const r = indexedDB.open('spending-insights');
+            r.onsuccess = () => { const t = r.result.transaction('vault').objectStore('vault').getAll();
+              t.onsuccess = () => res(JSON.stringify(t.result)); };
+        })""")
+        check("stored data is encrypted (no account names, no password)", "Monzo" not in stored and PW not in stored and "ct" in stored)
+
+        blocked = page.evaluate("""async () => {
+            try { await fetch('https://example.com/'); return 'reached'; } catch (e) { return 'blocked'; } }""")
+        check("page cannot contact other websites (fetch blocked)", blocked == "blocked")
+        blocked_img = page.evaluate("""() => new Promise((res) => { const i = new Image();
+            i.onload = () => res('loaded'); i.onerror = () => res('blocked'); i.src = 'https://example.com/x.png'; })""")
+        check("page cannot load outside images (a common data-leak trick)", blocked_img == "blocked")
+
+        # Lock / unlock
+        page.click("#lock-btn")
+        expect(page.locator("#view-unlock")).to_be_visible()
+        page.fill("#unlock-pw", "wrong password!!")
+        page.click("#unlock-form button[type=submit]")
+        expect(page.locator("#unlock-error")).to_have_text("Wrong password.", timeout=20000)
+        check("wrong password refused", page.locator("#view-unlock").is_visible())
+        page.fill("#unlock-pw", PW)
+        page.click("#unlock-form button[type=submit]")
+        expect(page.locator("#view-app")).to_be_visible(timeout=20000)
+        check("correct password unlocks", True)
+
+        # Backup
+        page.click("[data-tab=settings]")
+        with page.expect_download() as dl:
+            page.click("#backup-btn")
+        backup_path = Path(tempfile.mkdtemp()) / "backup.json"
+        dl.value.save_as(backup_path)
+        backup = backup_path.read_text()
+        check("backup file is encrypted", "Monzo" not in backup and json.loads(backup)["format"] == "spending-insights-vault")
+
+        # Offline start-up (service worker)
+        page.evaluate("async () => { await navigator.serviceWorker.ready; }")
+        page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=20000)
+        ctx.set_offline(True)
+        page.reload()
+        expect(page.locator("#view-unlock")).to_be_visible(timeout=20000)
+        page.fill("#unlock-pw", PW)
+        page.click("#unlock-form button[type=submit]")
+        expect(page.locator("#view-app")).to_be_visible(timeout=20000)
+        check("app opens and unlocks with no internet", True)
+        ctx.set_offline(False)
+
+        # Auto-lock after leaving the app ("Immediately" setting)
+        page.click("[data-tab=settings]")
+        page.select_option("#bg-lock", "0")
+        expect(page.locator("#lock-saved")).to_have_text("Saved")
+        page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true});
+                                document.dispatchEvent(new Event('visibilitychange')); }""")
+        expect(page.locator("#view-unlock")).to_be_visible(timeout=10000)
+        expect(page.locator("#unlock-reason")).not_to_be_empty()
+        check("locks when you leave the app", "left the app" in page.locator("#unlock-reason").inner_text())
+        ctx.close()
+
+        # Idle auto-lock with a fake clock
+        ctx2 = browser.new_context(**iphone)
+        page2 = ctx2.new_page()
+        page2.clock.install()
+        page2.goto(url)
+        page2.fill("#setup-pw", PW)
+        page2.fill("#setup-pw2", PW)
+        page2.click("#setup-form button[type=submit]")
+        expect(page2.locator("#view-app")).to_be_visible(timeout=20000)
+        page2.clock.run_for(4 * 60_000)
+        check("still unlocked after 4 minutes idle", page2.locator("#view-app").is_visible())
+        page2.clock.run_for(2 * 60_000)
+        expect(page2.locator("#view-unlock")).to_be_visible(timeout=10000)
+        check("auto-locks after 5 minutes idle (default)", "no activity" in page2.locator("#unlock-reason").inner_text())
+        ctx2.close()
+
+        # Restore on a "new phone"
+        ctx3 = browser.new_context(**iphone)
+        page3 = ctx3.new_page()
+        page3.goto(url)
+        page3.click("#show-restore")
+        page3.set_input_files("#restore-file", str(backup_path))
+        page3.fill("#restore-pw", "wrong password!!")
+        page3.click("#restore-form button[type=submit]")
+        expect(page3.locator("#restore-error")).not_to_be_empty(timeout=20000)
+        page3.fill("#restore-pw", PW)
+        page3.click("#restore-form button[type=submit]")
+        expect(page3.locator("#view-app")).to_be_visible(timeout=20000)
+        check("backup restores on a new device", page3.locator("#account-list li").count() == 5)
+        ctx3.close()
+
+        check("no requests to any outside website during the whole test", not outside)
+        check("no JavaScript errors", not console_errors)
+        if outside:
+            print("  outside requests:", outside)
+        if console_errors:
+            print("  errors:", console_errors)
+        browser.close()
+    srv.shutdown()
+    failed = [n for n, ok in results if not ok]
+    print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,15 @@
+# Never commit financial data or backups
+*.spv
+*.csv
+*.xlsx
+*.ofx
+*.qif
+*.pdf
+backups/
+imports/
+
+node_modules/
+test-results/
+__pycache__/
+.DS_Store
+spending-insights-backup-*.json

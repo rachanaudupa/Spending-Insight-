@@ -1,0 +1,7 @@
+{
+  "name": "spending-insights",
+  "private": true,
+  "type": "module",
+  "description": "Developer tests only. The app itself has no dependencies.",
+  "scripts": { "test": "node --test tests/*.test.js" }
+}
