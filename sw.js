@@ -8,7 +8,7 @@
 // - When online, it quietly checks for a newer version of the app's code
 //   (code only; your data is never sent anywhere).
 
-const VERSION = "v6";
+const VERSION = "v7";
 const CACHE = `spending-insights-${VERSION}`;
 const APP_FILES = [
   "./",
@@ -24,6 +24,9 @@ const APP_FILES = [
   "./js/transfers.js",
   "./js/categories.js",
   "./js/insights.js",
+  "./js/pdf.js",
+  "./vendor/pdfjs/pdf.min.mjs",
+  "./vendor/pdfjs/pdf.worker.min.mjs",
   "./icons/icon-180.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

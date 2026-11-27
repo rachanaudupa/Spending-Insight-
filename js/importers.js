@@ -59,7 +59,7 @@ export function parseDate(raw) {
   let y, mo, d, m;
   if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) [y, mo, d] = [+m[1], +m[2], +m[3]];
   else if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/))) [d, mo, y] = [+m[1], +m[2], +m[3]];
-  else if ((m = s.match(/^(\d{1,2})[ -]([A-Za-z]{3,4})[a-z]*[ -,]*(\d{2,4})/))) [d, mo, y] = [+m[1], MONTHS[m[2].toLowerCase()], +m[3]];
+  else if ((m = s.match(/^(\d{1,2})[ .-]?([A-Za-z]{3})[A-Za-z]*[ .,-]*(\d{2,4})/))) [d, mo, y] = [+m[1], MONTHS[m[2].toLowerCase()], +m[3]];
   else return null;
   if (y < 100) y += 2000;
   if (!mo || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
@@ -195,4 +195,89 @@ export function mergeTransactions(existing, incoming, importedAt = new Date().to
   }
   existing.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   return { added, duplicates: incoming.length - added };
+}
+
+// ---- PDF statements (credit cards, e.g. Capital One) ----------------------
+
+const MON = "(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*";
+const DATE_RE = new RegExp(`^(\\d{1,2}[ ./-]?${MON}(?:[ ./-]?\\d{2,4})?|\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?)\\b`, "i");
+const AMOUNT_AT_END = /(-|−)?\s?£?\s?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})\s*(CR|DR|-)?$/i;
+const NOT_A_TRANSACTION = /balance|minimum payment|credit limit|available|interest rate|apr\b|previous|total|statement|payment due|amount due|credit available|summary|page \d/i;
+const BALANCE_RE = /(new|statement|closing|current|outstanding|your)\s+balance\b[^0-9£-]*(-|−)?\s?£?\s?((?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2})\s*(CR)?/i;
+
+function fullDates(lines) {
+  const out = [];
+  const re = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[ ./-]?${MON}[ ,./-]*(\\d{4})\\b|\\b(\\d{1,2})/(\\d{1,2})/(\\d{4})\\b`, "gi");
+  for (const l of lines) for (const m of l.matchAll(re)) {
+    const iso = parseDate(m[0].replace(/(st|nd|rd|th)\b/i, ""));
+    if (iso) out.push(iso);
+  }
+  return out.sort();
+}
+
+/**
+ * Read transactions from the text lines of a credit card PDF statement.
+ * Purchases become money out; lines marked CR (or minus) are payments/refunds.
+ * Also returns the statement balance when it can find one.
+ */
+export function readPdfStatement(lines, accountId, accounts) {
+  const account = accounts.find((a) => a.id === accountId);
+  if (account?.kind !== "credit") {
+    return { error: "For bank accounts, please use the CSV download. PDF reading is for card statements like Capital One." };
+  }
+  const dates = fullDates(lines);
+  const statementDate = dates.at(-1) || new Date().toISOString().slice(0, 10);
+  const [sy, sm] = statementDate.split("-").map(Number);
+
+  const withYear = (raw) => {
+    let iso = parseDate(raw);
+    if (iso) return iso;
+    // "12 Nov" or "12/11": take the year from the statement date.
+    const m1 = raw.match(new RegExp(`^(\\d{1,2})[ ./-]?${MON}`, "i"));
+    const m2 = raw.match(/^(\d{1,2})[/.-](\d{1,2})$/);
+    let d, mo;
+    if (m1) { d = +m1[1]; mo = MONTHS[m1[2].toLowerCase().slice(0, 3)] || MONTHS[m1[2].toLowerCase()]; }
+    else if (m2) { d = +m2[1]; mo = +m2[2]; }
+    else return null;
+    const y = mo > sm ? sy - 1 : sy;
+    return parseDate(`${String(d).padStart(2, "0")}/${String(mo).padStart(2, "0")}/${y}`);
+  };
+
+  let balance = null;
+  const parsed = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    const b = line.match(BALANCE_RE);
+    if (b && balance === null) {
+      const p = parseAmount(b[3]);
+      balance = b[2] || b[4] ? -p : p; // amount owed, positive
+    }
+    const dm = line.match(DATE_RE);
+    if (!dm) continue;
+    const am = line.match(AMOUNT_AT_END);
+    if (!am) continue;
+    let rest = line.slice(dm[0].length).trim();
+    // Some statements show two dates (transaction + posted): skip the second.
+    const dm2 = rest.match(DATE_RE);
+    if (dm2) rest = rest.slice(dm2[0].length).trim();
+    const desc = rest.slice(0, rest.length - am[0].length).replace(/\s{2,}/g, " ").trim();
+    if (!desc || NOT_A_TRANSACTION.test(desc)) continue;
+    const date = withYear(dm[1]);
+    if (!date) continue;
+    const pence = Number(am[2].replace(/,/g, "")) * 100 + Number(am[3]);
+    const isCredit = Boolean(am[1]) || /^(CR|-)$/i.test(am[4] || "");
+    parsed.push({ date, pence: isCredit ? pence : -pence, description: maskSensitive(desc) });
+  }
+
+  const seen = new Map();
+  const transactions = parsed.map((t) => {
+    const base = `${accountId}|${t.date}|${t.pence}|${normDesc(t.description)}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { key: `${base}|${n}`, accountId, date: t.date, pence: t.pence, description: t.description, bankCategory: "", type: "" };
+  });
+  return {
+    source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0,
+    balance, statementDate,
+  };
 }

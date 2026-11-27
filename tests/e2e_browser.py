@@ -160,9 +160,24 @@ def main():
         page.select_option("#imp-account", "capital-one")
         page.set_input_files("#imp-file", str(fixtures / "capitalone.csv"))
         expect(page.locator("#imp-confirm")).to_have_text("Add 4 transactions")
+        page.click("#imp-cancel")
+        check("a statement can be deleted and added again", True)
+
+        # Capital One PDF statement instead
+        page.select_option("#imp-account", "capital-one")
+        page.set_input_files("#imp-file", str(fixtures / "capitalone.pdf"))
+        expect(page.locator("#imp-preview")).to_be_visible(timeout=30000)
+        print("  pdf summary:", page.locator("#imp-summary").inner_text())
+        check("PDF statement read: 5 transactions and the balance", "5 transactions" in page.locator("#imp-summary").inner_text() and "£1,234.56" in page.locator("#imp-summary").inner_text())
         page.click("#imp-confirm")
         expect(page.locator("#imp-done")).to_be_visible()
-        check("a statement can be deleted and added again", True)
+        page.click("[data-tab=advice]")
+        expect(page.locator("#owe-body")).to_contain_text("£1,234.56")
+        check("What you owe shows the Capital One balance", True)
+        page.click("[data-tab=tx]")
+        page.fill("#tx-search", "emirates")
+        check("PDF purchases appear as spending", "-£614.49" in page.locator("#tx-list").inner_text())
+        page.fill("#tx-search", "")
 
         stored2 = page.evaluate("""() => new Promise((res) => {
             const r = indexedDB.open('spending-insights');
@@ -231,7 +246,7 @@ def main():
         page3.fill("#restore-pw", PW)
         page3.click("#restore-form button[type=submit]")
         expect(page3.locator("#view-app")).to_be_visible(timeout=20000)
-        check("backup restores on a new device, with transactions", "16 transactions" in page3.locator("#tx-count").inner_text())
+        check("backup restores on a new device, with transactions", "17 transactions" in page3.locator("#tx-count").inner_text())
         ctx3.close()
 
         check("no requests to any outside website during the whole test", not outside)

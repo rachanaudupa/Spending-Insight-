@@ -126,3 +126,9 @@ tx_f2,20/11/2026,10:00:00,Flex repayment,Monzo,,Transfers,100.00,GBP,100.00,GBP,
   assert.equal(list.find((t) => t.description === "Currys").kind, "spend");
   assert.equal(list.find((t) => t.description === "Monzo").kind, "repayment");
 });
+
+test("long month names", () => {
+  assert.equal(parseDate("15 November 2026"), "2026-11-15");
+  assert.equal(parseDate("3 Sept 2026"), "2026-09-03");
+  assert.equal(parseDate("03-Mar-26"), "2026-03-03");
+});

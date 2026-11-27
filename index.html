@@ -113,11 +113,11 @@
       <div id="tab-import" hidden>
         <div class="card">
           <h1>Add a statement</h1>
-          <p class="muted">Download a statement as a <strong>CSV</strong> file from your banking app, then pick it here. Any dates are fine, including 2025. The file is only read on this phone.</p>
+          <p class="muted">Pick the statement file you downloaded: <strong>CSV</strong> for Monzo, Monzo Flex and Lloyds, or the <strong>PDF</strong> statement for Capital One. Any dates are fine, including 2025. The file is only read on this phone.</p>
           <label>Which account is it from?
             <select id="imp-account"></select></label>
           <label>Statement file
-            <input type="file" id="imp-file" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel"></label>
+            <input type="file" id="imp-file" accept=".csv,.pdf,text/csv,text/comma-separated-values,application/vnd.ms-excel,application/pdf"></label>
           <p class="error" id="imp-error" role="alert"></p>
 
           <div id="imp-preview" hidden>
@@ -178,6 +178,11 @@
               <input type="number" id="loan-fx" min="1" step="0.1" inputmode="decimal"></label>
             <button type="button" id="loan-save">Save loan details</button>
           </details>
+        </div>
+
+        <div class="card">
+          <h2>💳 What you owe</h2>
+          <div id="owe-body"></div>
         </div>
 
         <div class="card">

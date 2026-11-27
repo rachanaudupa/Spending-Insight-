@@ -30,6 +30,7 @@ function freshData() {
     budgets: {},
     categoryRules: {},
     loan: defaultLoan(),
+    balances: {},
   };
 }
 
@@ -49,6 +50,7 @@ function migrate(data) {
   data.budgets ??= {};
   data.categoryRules ??= {};
   data.loan ??= defaultLoan();
+  data.balances ??= {};
   data.schemaVersion = SCHEMA_VERSION;
   return data;
 }

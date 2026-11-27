@@ -2,7 +2,8 @@
 import { Vault } from "./vault.js";
 import { idbStore, requestPersistence } from "./store.js";
 import { WrongPassword } from "./crypto.js";
-import { readStatement, mergeTransactions } from "./importers.js";
+import { readStatement, readPdfStatement, mergeTransactions } from "./importers.js";
+import { pdfToLines } from "./pdf.js";
 import { classifyAll, countsAsSpending } from "./transfers.js";
 import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categories.js";
 import {
@@ -244,6 +245,7 @@ function renderAdvice() {
   }
 
   renderLoan(txs, withData, avg);
+  renderOwe(txs);
 
   // Tips
   const recurring = findRecurring(txs, withData);
@@ -348,6 +350,42 @@ function renderLoan(txs, withData, avg) {
   if (faster) {
     const saved = now.interest - faster.interest;
     body.append(el("p", "small", `After the wedding: paying ${gbp0(extra)} more a month would clear it ${now.months - faster.months} months sooner and save about ${inr((saved / 100) * loan.inrPerGbp)} in interest.`));
+  }
+}
+
+function renderOwe(txs) {
+  const body = $("owe-body");
+  body.replaceChildren();
+  const ul = el("ul", "account-list");
+  const row = (name, value, note) => {
+    const li = el("li");
+    const left = el("div");
+    left.append(el("div", "", name));
+    if (note) left.append(el("small", "", note));
+    li.append(left, el("div", "tx-amt", value));
+    ul.append(li);
+  };
+  let cards = 0;
+  const cap = vault.data.balances["capital-one"];
+  if (cap) { row("Capital One", gbp(cap.pence), `from your statement of ${fmtDate(cap.asOf)}`); cards += Math.max(0, cap.pence); }
+  else row("Capital One", "—", "add a Capital One PDF statement to see this");
+
+  const flexTx = txs.filter((t) => t.accountId === "monzo-flex");
+  if (flexTx.length) {
+    const owed = Math.max(0, -flexTx.reduce((s, t) => s + t.pence, 0));
+    row("Monzo Flex", "≈ " + gbp(owed), `purchases minus repayments since ${fmtDate(flexTx.at(-1).date)}`);
+    cards += owed;
+  } else row("Monzo Flex", "—", "add your Monzo Flex file to see this");
+
+  const klarna = txs.filter((t) => t.repaysAccount === "klarna" || t.accountId === "klarna");
+  const lastK = klarna[0];
+  row("Klarna", "—", lastK ? `Klarna doesn't give a statement file. Last payment from your bank: ${gbp(-lastK.pence)} on ${fmtDate(lastK.date)}` : "Klarna doesn't give a statement file; its payments show in your bank statements");
+
+  const loan = vault.data.loan;
+  row("Education loan", "₹" + Math.round(loan.balanceInr || 0).toLocaleString("en-IN"), "see the loan card above");
+  body.append(ul);
+  if (cards > 0) {
+    body.append(el("p", "small", `Cards and Flex: about ${gbp0(cards)} in total. Pay credit cards in full by the due date each month. Card interest is usually around 25–35% a year, which would eat into your wedding fund.`));
   }
 }
 
@@ -481,15 +519,26 @@ async function previewImport() {
   if (!file) return;
   if (!accountId) { $("imp-error").textContent = "First choose which account this statement is from."; return; }
   if (file.size > 20 * 1024 * 1024) { $("imp-error").textContent = "That file is too big to be a statement."; return; }
-  if (/\.pdf$/i.test(file.name)) { $("imp-error").textContent = "That's a PDF. This needs the CSV version of the statement (look for \"Export\" or \"Download as CSV\")."; return; }
+  if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
+    const acct = vault.data.accounts.find((a) => a.id === accountId);
+    if (acct.kind !== "credit") { $("imp-error").textContent = `For ${acct.name}, please use the CSV download. PDF statements work for cards like Capital One.`; return; }
+    $("imp-error").textContent = "Reading the PDF…";
+    const lines = await pdfToLines(await file.arrayBuffer());
+    $("imp-error").textContent = "";
+    pending = { pdfLines: lines, accountId };
+    showPreview();
+    return;
+  }
   const text = await file.text();
   pending = { text, accountId, flip: undefined };
   showPreview();
 }
 
 function showPreview() {
-  const { text, accountId, flip } = pending;
-  const r = readStatement(text, accountId, vault.data.accounts, { flipSign: flip });
+  const { text, accountId, flip, pdfLines } = pending;
+  const r = pdfLines
+    ? readPdfStatement(pdfLines, accountId, vault.data.accounts)
+    : readStatement(text, accountId, vault.data.accounts, { flipSign: flip });
   if (r.error) { $("imp-error").textContent = r.error; pending = null; return; }
   if (!r.transactions.length) { $("imp-error").textContent = "I couldn't find any transactions in that file."; pending = null; return; }
   if (accountId !== "monzo" && accountId !== "monzo-flex" && r.source === "monzo") { $("imp-error").textContent = "This looks like a Monzo statement. Choose Monzo as the account."; pending = null; return; }
@@ -505,11 +554,12 @@ function showPreview() {
   summary += fresh.length === r.transactions.length ? "All are new." :
     `${fresh.length} new, ${r.transactions.length - fresh.length} already added before (they'll be skipped).`;
   if (r.skipped.length) summary += ` ${r.skipped.length} line(s) without a date or amount were ignored.`;
+  if (r.balance != null) summary += ` Balance on this statement: ${gbp(r.balance)} (as of ${fmtDate(r.statementDate)}).`;
   $("imp-summary").textContent = summary;
   $("imp-flex").hidden = !r.flexCount;
   $("imp-flex").textContent = `${r.flexCount} of these look like Monzo Flex payments and will be filed under Monzo Flex.`;
   const acct = vault.data.accounts.find((a) => a.id === accountId);
-  $("imp-flip-row").hidden = acct.kind !== "credit";
+  $("imp-flip-row").hidden = acct.kind !== "credit" || Boolean(pdfLines);
   $("imp-flip").checked = flip === undefined ? false : flip !== r.suggestedFlip;
   $("imp-sample").replaceChildren(...r.transactions.slice(0, 6).map((t) => txItem(t)));
   $("imp-confirm").textContent = fresh.length ? `Add ${fresh.length} transaction${fresh.length === 1 ? "" : "s"}` : "Nothing new to add";
@@ -533,6 +583,11 @@ $("imp-confirm").addEventListener("click", async () => {
   try {
     const importId = `imp-${Date.now()}`;
     const { added, duplicates } = mergeTransactions(vault.data.transactions, pending.result.transactions, new Date().toISOString(), importId);
+    const r = pending.result;
+    if (r.balance != null) {
+      const prev = vault.data.balances[pending.accountId];
+      if (!prev || prev.asOf <= r.statementDate) vault.data.balances[pending.accountId] = { pence: r.balance, asOf: r.statementDate };
+    }
     refreshDerived();
     await vault.save();
     $("imp-preview").hidden = true;
