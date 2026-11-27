@@ -69,3 +69,20 @@ test("Lloyds-style PDF: in/out worked out from the running balance", async () =>
   assert.equal(by["REFUND AMAZON"], 1000, "balance went up, so it's money in despite DEB");
   assert.equal(r.transactions.length, 6);
 });
+
+test("Lloyds PDF with screen-reader labels", async () => {
+  const { readBankPdf, layoutPreview } = await import("../js/importers.js");
+  const lines = [
+    "Your Lloyds statement 01 November 2026 to 30 November 2026",
+    "Date 01 Nov 26. Description ACME LTD SALARY. Type BGC. Money In (£) 2,500.00. Money Out (£) blank. Balance (£)",
+    "3,500.00.",
+    "Date 05 Nov 26. Description TESCO STORES 4929123412341234. Type DEB. Money In (£) blank. Money Out (£) 45.60. Balance (£) 3,454.40.",
+  ];
+  const r = readBankPdf(lines, "lloyds");
+  assert.equal(r.transactions.length, 2);
+  assert.equal(r.transactions[0].pence, 250000);
+  assert.equal(r.transactions[1].pence, -4560);
+  assert.equal(r.transactions[1].description, "TESCO STORES ****1234");
+  const preview = layoutPreview(["Date 05 Nov 26. Description TESCO 1234. Money Out (£) 45.60"]).join("\n");
+  assert.ok(!preview.includes("TESCO") && preview.includes("Date") && preview.includes("Money Out"), preview);
+});

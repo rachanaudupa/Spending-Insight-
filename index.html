@@ -119,6 +119,11 @@
           <label>Statement file
             <input type="file" id="imp-file" accept=".csv,.pdf,text/csv,text/comma-separated-values,application/vnd.ms-excel,application/pdf"></label>
           <p class="error" id="imp-error" role="alert"></p>
+          <details id="imp-layout" hidden>
+            <summary>Show the file's layout (personal details hidden)</summary>
+            <p class="muted small">Letters are shown as x and numbers as 9, so it's safe to screenshot this and send it to Claude to fix.</p>
+            <pre id="imp-layout-text" class="layout"></pre>
+          </details>
 
           <div id="imp-preview" hidden>
             <h2>Check before adding</h2>

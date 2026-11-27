@@ -302,7 +302,29 @@ const OUT_CODES = /\b(FPO|DEB|DD|SO|CPT|TFR|BP|CHQ|FEE|PAY|DIRECT DEBIT|STANDING
 
 const money = (str) => Math.round(parseFloat(str.replace(/,/g, "")) * 100);
 
+// Lloyds PDFs carry a hidden, screen-reader version of each row, like:
+// "Date 01 Nov 26. Description TESCO STORES. Type DEB. Money In (£) blank.
+//  Money Out (£) 45.60. Balance (£) 1,154.40."
+const LABELLED_ROW = /Date\s*:?\s*(\d{1,2}[ ./-]?[A-Za-z]{3,9}[ ./-]?\d{2,4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\.?\s+Description\s*:?\s*(.+?)\.?\s+Type\s*:?\s*([A-Za-z]{0,6})\.?\s+Money\s*In\s*\(£\)\s*:?\s*(blank|-?[\d,]+\.\d{2})\.?\s+Money\s*Out\s*\(£\)\s*:?\s*(blank|-?[\d,]+\.\d{2})\.?\s+Balance\s*\(£\)\s*:?\s*(blank|-?[\d,]+\.\d{2})/gi;
+
+function readLabelledRows(lines) {
+  const text = lines.join(" ").replace(/\s+/g, " ");
+  const out = [];
+  for (const m of text.matchAll(LABELLED_ROW)) {
+    const date = parseDate(m[1]);
+    if (!date) continue;
+    const inn = /blank/i.test(m[4]) ? 0 : money(m[4]);
+    const outp = /blank/i.test(m[5]) ? 0 : money(m[5]);
+    const pence = Math.abs(inn) - Math.abs(outp);
+    if (!pence) continue;
+    out.push({ date, pence, description: maskSensitive(m[2].trim()), type: m[3] || "" });
+  }
+  return out;
+}
+
 export function readBankPdf(lines, accountId) {
+  const labelled = readLabelledRows(lines);
+  if (labelled.length) return finishPdf(labelled, accountId, fullDates(lines).at(-1));
   const dates = fullDates(lines);
   const statementDate = dates.at(-1) || new Date().toISOString().slice(0, 10);
   const [sy, sm] = statementDate.split("-").map(Number);
@@ -354,6 +376,10 @@ export function readBankPdf(lines, accountId) {
     parsed.push({ date, pence: sign * amt, description: maskSensitive(desc.replace(/^(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\s+/, "").replace(/\s+(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)$/, "")), type: (desc.match(/\b(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\b/) || [""])[0] });
   }
 
+  return finishPdf(parsed, accountId, statementDate);
+}
+
+function finishPdf(parsed, accountId, statementDate) {
   const seen = new Map();
   const transactions = parsed.map((t) => {
     const base = `${accountId}|${t.date}|${t.pence}|${normDesc(t.description)}`;
@@ -361,5 +387,19 @@ export function readBankPdf(lines, accountId) {
     seen.set(base, n);
     return { key: `${base}|${n}`, accountId, date: t.date, pence: t.pence, description: t.description, bankCategory: "", type: t.type };
   });
-  return { source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0, balance: null, statementDate };
+  return { source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0, balance: null,
+    statementDate: statementDate || new Date().toISOString().slice(0, 10) };
+}
+
+/**
+ * The layout of a file with everything personal hidden: letters become "x",
+ * digits "9", except common statement words. Safe to screenshot and share.
+ */
+export function layoutPreview(lines, max = 40) {
+  const KEEP = /\b(date|description|type|money|in|out|balance|paid|amount|debit|credit|blank|brought|forward|statement|total|deb|dd|so|fpi|fpo|bgc|tfr|cpt|bp|chq|pay|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/gi;
+  return lines.slice(0, max).map((l) => {
+    const keep = [];
+    const marked = l.replace(KEEP, (w) => { keep.push(w); return String.fromCharCode(0xe000 + keep.length - 1); });
+    return marked.replace(/[A-Za-z]/g, "x").replace(/\d/g, "9").replace(/[\ue000-\ue7ff]/g, (c) => keep[c.charCodeAt(0) - 0xe000]);
+  });
 }

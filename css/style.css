@@ -165,3 +165,4 @@ table.months th:first-child, table.months td:first-child { text-align:left; }
 table.months th { color:var(--muted); font-weight:500; }
 .neg { color:var(--err); }
 .loan-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
+pre.layout { white-space:pre-wrap; word-break:break-word; font-size:.72rem; line-height:1.35; background:var(--bg); padding:10px; border-radius:10px; max-height:420px; overflow:auto; }

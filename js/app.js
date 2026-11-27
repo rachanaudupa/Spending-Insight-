@@ -2,7 +2,7 @@
 import { Vault } from "./vault.js";
 import { idbStore, requestPersistence } from "./store.js";
 import { WrongPassword } from "./crypto.js";
-import { readStatement, readPdfStatement, mergeTransactions } from "./importers.js";
+import { readStatement, readPdfStatement, mergeTransactions, layoutPreview } from "./importers.js";
 import { pdfToLines } from "./pdf.js";
 import { classifyAll, countsAsSpending } from "./transfers.js";
 import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categories.js";
@@ -501,6 +501,7 @@ let pending = null;
 
 function resetImport() {
   pending = null;
+  $("imp-layout").hidden = true;
   $("imp-file").value = "";
   $("imp-error").textContent = "";
   $("imp-preview").hidden = true;
@@ -540,8 +541,14 @@ function showPreview() {
   const r = pdfLines
     ? readPdfStatement(pdfLines, accountId, vault.data.accounts)
     : readStatement(text, accountId, vault.data.accounts, { flipSign: flip });
-  if (r.error) { $("imp-error").textContent = r.error; pending = null; return; }
-  if (!r.transactions.length) { $("imp-error").textContent = "I couldn't find any transactions in that file."; pending = null; return; }
+  const showLayout = () => {
+    const lines = pdfLines || text.split(/\r?\n/);
+    $("imp-layout-text").textContent = layoutPreview(lines.filter((l) => l.trim()), 40).join("\n");
+    $("imp-layout").hidden = false;
+  };
+  if (r.error) { $("imp-error").textContent = r.error; showLayout(); pending = null; return; }
+  if (!r.transactions.length) { $("imp-error").textContent = "I couldn't find any transactions in that file yet."; showLayout(); pending = null; return; }
+  $("imp-layout").hidden = true;
   if (accountId !== "monzo" && accountId !== "monzo-flex" && r.source === "monzo") { $("imp-error").textContent = "This looks like a Monzo statement. Choose Monzo as the account."; pending = null; return; }
   if (accountId !== "lloyds" && r.source === "lloyds") { $("imp-error").textContent = "This looks like a Lloyds statement. Choose Lloyds as the account."; pending = null; return; }
   pending.result = r;
