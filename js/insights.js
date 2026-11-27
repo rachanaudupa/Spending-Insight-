@@ -236,3 +236,90 @@ export function suggestBudgets(avg) {
   }
   return out;
 }
+
+// ---- month view & money plan ----------------------------------------------
+
+export const BUCKETS = {
+  Essentials: ["Rent & housing", "Bills & utilities", "Groceries", "Transport", "Phone & internet", "Car & fuel", "Health & fitness"],
+  Commitments: ["Education loan", "Sent to India", "Wedding", "Fees & interest"],
+  // everything else is Lifestyle
+};
+export function bucketOf(cat) {
+  for (const [b, cats] of Object.entries(BUCKETS)) if (cats.includes(cat)) return b;
+  return "Lifestyle";
+}
+export function buckets(byCat) {
+  const out = { Essentials: 0, Lifestyle: 0, Commitments: 0 };
+  for (const [c, v] of Object.entries(byCat)) out[bucketOf(c)] += v;
+  return out;
+}
+
+/** Biggest places money went in a month (or set of months). */
+export function topMerchants(txs, months, withData, limit = 6) {
+  const set = new Set(months);
+  const groups = new Map();
+  for (const t of txs) {
+    if (!set.has(monthOf(t.date))) continue;
+    const v = spendValue(t, withData);
+    if (v <= 0) continue;
+    const key = merchantKey(t.description) || t.description;
+    const g = groups.get(key) || { name: t.description, category: t.category, total: 0, count: 0 };
+    g.total += v; g.count++;
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => b.total - a.total).slice(0, limit);
+}
+
+/**
+ * A step-by-step plan from your own numbers, in the order financially
+ * disciplined people tend to follow. Amounts in pence (per month unless noted).
+ */
+export function buildPlan({ txs, withData, avg, recurring, balances, loan, goal, goalPaid, todayIso }) {
+  const income = Math.round(avg.income);
+  const b = buckets(avg.byCat);
+  const spent = Math.round(avg.spent);
+  const kept = income - spent;
+  const savingsRate = income > 0 ? kept / income : 0;
+  const essentials = Math.round(b.Essentials);
+  const lifestyle = Math.round(b.Lifestyle);
+  const commitments = Math.round(b.Commitments);
+
+  // 1. Pay yourself first: aim for 20% now, 30% as the stretch.
+  const target20 = Math.round(income * 0.2);
+  const target30 = Math.round(income * 0.3);
+
+  // 2. Emergency fund: 3 months of essentials + commitments, then 6.
+  const monthlyNeeds = essentials + commitments - Math.round(avg.byCat.Wedding || 0);
+  const emergency3 = monthlyNeeds * 3, emergency6 = monthlyNeeds * 6;
+
+  // 3. Debt, most expensive first.
+  const debts = [];
+  if (balances?.["capital-one"]?.pence > 0) debts.push({ name: "Capital One", amount: balances["capital-one"].pence, why: "credit card: usually the highest interest, often 25–35% a year" });
+  const flex = txs.filter((t) => t.accountId === "monzo-flex");
+  const flexOwed = Math.max(0, -flex.reduce((s, t) => s + t.pence, 0));
+  if (flexOwed > 0) debts.push({ name: "Monzo Flex", amount: flexOwed, why: "interest on longer plans; stop adding new ones" });
+  const klarnaMonthly = avg.months.length
+    ? txs.filter((t) => avg.months.includes(monthOf(t.date)) && t.repaysAccount === "klarna").reduce((s, t) => s - t.pence, 0) / avg.months.length : 0;
+  if (klarnaMonthly > 0) debts.push({ name: "Klarna", amount: null, monthly: Math.round(klarnaMonthly), why: "interest-free, but it's spending money you haven't earned yet" });
+  if (loan?.balanceInr) debts.push({ name: "Education loan", amount: loan.inrPerGbp ? Math.round((loan.balanceInr / loan.inrPerGbp) * 100) : null, inr: loan.balanceInr, why: "usually the cheapest debt: keep paying as agreed, overpay last" });
+
+  // 4. Leaks: lifestyle spending that's well above a sensible share.
+  const lifestyleTarget = Math.round(income * 0.25);
+  const lifestyleOver = Math.max(0, lifestyle - lifestyleTarget);
+  const merchants = topMerchants(txs, avg.months, withData, 20)
+    .filter((m) => bucketOf(m.category) === "Lifestyle")
+    .map((m) => ({ ...m, perMonth: Math.round(m.total / avg.months.length), perYear: Math.round((m.total / avg.months.length) * 12) }))
+    .slice(0, 5);
+  const subs = recurring.filter((r) => ["Subscriptions", "Entertainment", "Health & fitness", "Phone & internet", "Shopping", "Other"].includes(r.category));
+
+  // 5. Goal.
+  const gs = goal ? goalStatus(goal, avg, todayIso, goalPaid || 0) : null;
+
+  return {
+    income, spent, kept, savingsRate, essentials, lifestyle, commitments,
+    target20, target30, monthlyNeeds, emergency3, emergency6,
+    debts, lifestyleTarget, lifestyleOver, merchants, subs,
+    subsPerYear: subs.reduce((s, r) => s + r.perYear, 0),
+    goal: gs,
+  };
+}

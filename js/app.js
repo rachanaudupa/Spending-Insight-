@@ -8,7 +8,7 @@ import { classifyAll, countsAsSpending } from "./transfers.js";
 import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categories.js";
 import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
-  weddingPaid, loanPayoff,
+  weddingPaid, loanPayoff, buckets, topMerchants, buildPlan,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -114,28 +114,77 @@ function catBars(target, entries, total, limit = Infinity) {
   }));
 }
 
+let selectedMonth = null;
+const BUCKET_COLOR = { Essentials: "var(--c1)", Lifestyle: "var(--c2)", Commitments: "var(--c3)" };
+const BUCKET_NOTE = { Essentials: "rent, bills, food, travel", Lifestyle: "eating out, shopping, fun", Commitments: "loan, India, wedding, fees" };
+const signed0 = (p) => (p < 0 ? "-" : "") + gbp0(p);
+
 function renderHome() {
   const txs = vault.data.transactions;
   const withData = accountsWithData();
-  // Latest month that has data (so it's useful even with older statements).
-  const month = txs.length ? txs[0].date.slice(0, 7) : new Date().toISOString().slice(0, 7);
+  const months = monthsWithData(txs); // newest first
+  if (!selectedMonth || !months.some((m) => m.month === selectedMonth)) selectedMonth = months[0]?.month ?? new Date().toISOString().slice(0, 7);
+  const idx = months.findIndex((m) => m.month === selectedMonth);
+  $("m-prev").disabled = idx < 0 || idx >= months.length - 1;
+  $("m-next").disabled = idx <= 0;
+  const month = selectedMonth;
+  const info = months[idx];
   const sum = monthSummary(txs, month, withData);
-  const complete = monthsWithData(txs)[0]?.complete;
+  const kept = sum.income - sum.spent;
+
   $("home-title").textContent = txs.length ? monthName(month) : "This month";
-  $("home-sub").textContent = txs.length && !complete ? "so far" : "";
-  $("home-spent").textContent = gbp0(sum.spent);
+  $("home-sub").textContent = !txs.length ? "" : info && !info.complete ? "so far this month" : `${idx + 1} of ${months.length} months`;
+  $("home-left").textContent = signed0(kept);
+  $("home-left").classList.toggle("neg", kept < 0);
   $("home-income").textContent = gbp0(sum.income);
-  const left = sum.income - sum.spent;
-  $("home-left").textContent = (left < 0 ? "-" : "") + gbp0(left);
-  $("home-left").classList.toggle("neg", left < 0);
+  $("home-spent").textContent = gbp0(sum.spent);
+
+  const rate = $("home-rate");
+  if (sum.income > 0) {
+    const pct = Math.round((kept / sum.income) * 100);
+    rate.className = "chip " + (pct >= 20 ? "good" : pct < 0 ? "bad" : "neutral");
+    rate.textContent = `${pct}% of income kept`;
+  } else { rate.className = "chip neutral"; rate.textContent = txs.length ? "No income found this month" : "—"; }
+
+  // Compare with the other complete months.
+  const others = months.filter((m) => m.complete && m.month !== month).map((m) => monthSummary(txs, m.month, withData));
+  if (others.length && txs.length) {
+    const usual = others.reduce((s, o) => s + (o.income - o.spent), 0) / others.length;
+    const diff = Math.round(kept - usual);
+    $("home-vs").textContent = Math.abs(diff) < 1000 ? "about your usual" : `${gbp0(diff)} ${diff > 0 ? "more" : "less"} than your usual`;
+  } else $("home-vs").textContent = "";
   $("home-note").textContent = txs.length
     ? "Moving money between your own accounts and paying off cards aren't counted, so nothing is counted twice."
     : "Tap ➕ Add below to add your first statement.";
-  const cats = Object.entries(sum.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  catBars($("home-cats"), cats, sum.spent, 5);
 
-  renderHomeGoal(withData);
+  // Essentials / Lifestyle / Commitments
+  const b = buckets(sum.byCat);
+  const total = Object.values(b).reduce((s, v) => s + v, 0);
+  $("home-stack").replaceChildren(...Object.entries(b).filter(([, v]) => v > 0).map(([k, v]) => {
+    const s = el("span"); s.style.flex = String(v); s.style.background = BUCKET_COLOR[k]; s.title = `${k}: ${gbp0(v)}`; return s;
+  }));
+  $("home-stack").setAttribute("aria-label", Object.entries(b).map(([k, v]) => `${k} ${gbp0(v)}`).join(", "));
+  $("home-legend").replaceChildren(...Object.entries(b).map(([k, v]) => {
+    const li = el("li"); const i = el("i"); i.style.background = BUCKET_COLOR[k];
+    li.append(i, `${k} `, el("b", "", gbp0(v) + (total ? ` · ${Math.round((v / total) * 100)}%` : "")));
+    li.title = BUCKET_NOTE[k];
+    return li;
+  }));
+  const cats = Object.entries(sum.byCat).filter(([, v]) => v > 0).sort((a, b2) => b2[1] - a[1]);
+  catBars($("home-cats"), cats, sum.spent, 6);
+
+  // Biggest places
+  const top = topMerchants(txs, [month], withData, 6);
+  $("home-merchants").replaceChildren(...(top.length ? top.map((m) => {
+    const li = el("li");
+    const main = el("div", "tx-main");
+    main.append(el("div", "tx-desc", m.name), el("div", "tx-meta", `${m.category || "Other"} · ${m.count} payment${m.count === 1 ? "" : "s"}`));
+    li.append(el("div", "tx-icon", icon(m.category)), main, el("div", "tx-amt", gbp0(m.total)));
+    return li;
+  }) : [el("li", "muted small", "Nothing spent this month yet.")]));
+
   renderHomeBudgets(sum, month);
+  renderTrend(txs, withData, months);
 
   $("account-list").replaceChildren(...vault.data.accounts.map((a) => {
     const mine = txs.filter((t) => t.accountId === a.id);
@@ -149,6 +198,39 @@ function renderHome() {
   $("tx-count").textContent = `${n} transaction${n === 1 ? "" : "s"} stored.`;
 }
 
+function renderTrend(txs, withData, months) {
+  const box = $("home-trend");
+  const last = months.slice(0, 12).reverse();
+  if (!last.length) { box.replaceChildren(el("p", "muted small", "Add statements to see your months.")); return; }
+  const rows = last.map((m) => { const s = monthSummary(txs, m.month, withData); return { month: m.month, kept: s.income - s.spent }; });
+  const max = Math.max(1, ...rows.map((r) => Math.abs(r.kept)));
+  const anyNeg = rows.some((r) => r.kept < 0);
+  box.replaceChildren(...rows.map((r) => {
+    const col = el("button", "col" + (r.month === selectedMonth ? " sel" : ""));
+    col.type = "button";
+    col.setAttribute("aria-label", `${monthName(r.month)}: kept ${signed0(r.kept)}`);
+    const area = el("div", "area");
+    const up = el("div", "up"), down = el("div", "down");
+    if (!anyNeg) down.style.flex = "0";
+    const h = (Math.abs(r.kept) / max) * 100 + "%";
+    if (r.kept >= 0) { const bar = el("span", "bar-up"); bar.style.height = h; up.append(bar); }
+    else { const bar = el("span", "bar-down"); bar.style.height = h; down.append(bar); }
+    area.append(up, el("div", "zero"), down);
+    col.append(area, el("small", "", monthName(r.month, { month: "short" }).slice(0, 3)));
+    col.addEventListener("click", () => { selectedMonth = r.month; renderHome(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+    return col;
+  }));
+}
+
+function stepMonth(delta) {
+  const months = monthsWithData(vault.data.transactions);
+  const idx = months.findIndex((m) => m.month === selectedMonth);
+  const next = months[idx + delta];
+  if (next) { selectedMonth = next.month; renderHome(); }
+}
+$("m-prev").addEventListener("click", () => stepMonth(1));
+$("m-next").addEventListener("click", () => stepMonth(-1));
+
 function goalNumbers(withData) {
   const txs = vault.data.transactions;
   const g = vault.data.goal;
@@ -157,23 +239,6 @@ function goalNumbers(withData) {
   const st = avg ? goalStatus(g, avg, todayIso(), paid) : null;
   return { g, paid, avg, st, progress: (g.saved || 0) + paid };
 }
-
-function renderHomeGoal(withData) {
-  const { g, st, progress } = goalNumbers(withData);
-  $("hg-name").textContent = g.name;
-  $("hg-progress").textContent = gbp0(Math.min(progress, g.target));
-  $("hg-target").textContent = `of ${gbp0(g.target)}`;
-  $("hg-bar").style.width = (g.target ? Math.min(100, (progress / g.target) * 100) : 0) + "%";
-  const chip = $("hg-chip");
-  if (!st) { chip.className = "chip neutral"; chip.textContent = "Add statements to see"; }
-  else if (st.done) { chip.className = "chip good"; chip.textContent = "✓ Goal reached"; }
-  else if (st.onTrack) { chip.className = "chip good"; chip.textContent = "✓ On track"; }
-  else { chip.className = "chip bad"; chip.textContent = `Short ${gbp0(st.gap)}/month`; }
-  const months = st ? Math.max(0, Math.round(st.monthsLeft)) : null;
-  $("hg-when").textContent = `by ${fmtDate(g.date)}` + (months !== null ? ` · ${months} month${months === 1 ? "" : "s"} to go` : "");
-}
-
-$("home-goal").addEventListener("click", () => switchTab("advice"));
 
 function renderHomeBudgets(sum, month) {
   const box = $("home-budgets");
@@ -216,6 +281,7 @@ function renderAdvice() {
   if (!txs.length) {
     body.append(el("p", "", `Goal: £${Math.round(g.target / 100).toLocaleString("en-GB")} by ${fmtDate(g.date)}. Add a few months of statements and I'll tell you if you're on track and how to get there.`));
     for (const id of ["tips", "cats", "recurring", "budgets", "months"]) $(id).replaceChildren();
+    resetPlan("Add a few months of statements and your plan appears here.");
     $("tips-note").textContent = $("cats-note").textContent = $("recurring-note").textContent = "";
     return;
   }
@@ -249,6 +315,7 @@ function renderAdvice() {
 
   // Tips
   const recurring = findRecurring(txs, withData);
+  renderPlan(txs, withData, avg, recurring, st, paid);
   const tips = buildTips({ avg, recurring, txs, withData, goal: g, todayIso: todayIso() });
   const totalSave = tips.reduce((s, t) => s + t.monthlySaving, 0);
   $("tips-note").textContent = tips.length
@@ -310,6 +377,127 @@ function renderAdvice() {
     tr.append(el("td", "", name), el("td", "", gbp0(s2.spent)), el("td", "", gbp0(s2.income)), el("td", left < 0 ? "neg" : "", (left < 0 ? "-" : "") + gbp0(left)));
     return tr;
   }));
+}
+
+// ---- the plan -------------------------------------------------------------
+const pct = (x) => Math.round(x * 100) + "%";
+function futureValue(monthly, annualPct, years) {
+  const r = annualPct / 100 / 12, n = years * 12;
+  return monthly * ((Math.pow(1 + r, n) - 1) / r);
+}
+
+function resetPlan(text) {
+  $("plan-rate").textContent = "—";
+  $("plan-rate-sub").textContent = text;
+  for (const id of ["plan-ess", "plan-life", "plan-comm"]) $(id).textContent = "£0";
+  $("plan-basis").textContent = "";
+  $("plan-steps").replaceChildren();
+}
+
+function renderPlan(txs, withData, avg, recurring, st, paid) {
+  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: vault.data.loan, goal: vault.data.goal, goalPaid: paid, todayIso: todayIso() });
+  const label = avg.months.map((m) => monthName(m, { month: "short" })).reverse().join(", ");
+  $("plan-rate").textContent = p.income > 0 ? pct(p.savingsRate) : "—";
+  $("plan-rate").classList.toggle("neg", p.kept < 0);
+  $("plan-rate-sub").textContent = p.income > 0
+    ? `of your income kept: ${signed0(p.kept)} of ${gbp0(p.income)} a month. Wealthy people aim for 20% or more.`
+    : "No income found yet. Add your Lloyds and Monzo statements.";
+  $("plan-ess").textContent = gbp0(p.essentials);
+  $("plan-life").textContent = gbp0(p.lifestyle);
+  $("plan-comm").textContent = gbp0(p.commitments);
+  $("plan-basis").textContent = `Monthly average of ${label}. Follow the steps in order: each one makes the next easier.`;
+
+  const steps = [];
+  const step = (title, status, statusText, number, body, actions, list) => {
+    const li = el("li");
+    const head = el("div", "step-head");
+    head.append(el("span", "step-no", String(steps.length + 1)), el("h2", "", title));
+    if (statusText) head.append(el("span", "step-status " + status, statusText));
+    li.append(head);
+    if (number) { const n = el("div", "your-number"); n.append(number[0] + " ", el("small", "", number[1])); li.append(n); }
+    if (body) li.append(el("p", "small muted", body));
+    if (list?.length) {
+      const ul = el("ul", "mini-list");
+      for (const [a, b] of list) { const r = el("li"); r.append(el("span", "", a), el("span", "", b)); ul.append(r); }
+      li.append(ul);
+    }
+    if (actions?.length) { const ol = el("ul", "do"); for (const a of actions) ol.append(el("li", "", a)); li.append(ol); }
+    steps.push(li);
+  };
+
+  // 1. Pay yourself first
+  const gap20 = Math.max(0, p.target20 - p.kept);
+  step("Pay yourself first", p.savingsRate >= 0.2 ? "good" : "bad", p.savingsRate >= 0.2 ? "Doing it" : "Not yet",
+    [gbp0(p.target20), "a month (20% of income)"],
+    "The rich don't save what's left after spending. They move savings out first, then live on the rest.",
+    [
+      `The day after payday, set an automatic transfer of ${gbp0(p.target20)} from Lloyds into a separate savings pot. Do it once, then forget it.`,
+      gap20 > 0 ? `You keep about ${gbp0(Math.max(0, p.kept))} now, so you need to free up ${gbp0(gap20)} a month. Steps 4 and 5 show exactly where.` : `You're already there. Stretch goal: ${gbp0(p.target30)} a month (30%).`,
+    ]);
+
+  // 2. Emergency fund
+  step("Build a safety net", "todo", "Set up",
+    [gbp0(p.emergency3), "first, then " + gbp0(p.emergency6)],
+    `That's 3 months, then 6 months, of your must-pays (about ${gbp0(p.monthlyNeeds)} a month for essentials and commitments, not counting wedding costs). It stops a surprise bill turning into card debt.`,
+    [
+      "Keep it in an easy-access savings account or a Monzo savings pot, not in your spending account.",
+      "The first part of your step 1 money goes here until it's full.",
+    ]);
+
+  // 3. Debt, most expensive first
+  if (p.debts.length) {
+    step("Clear expensive debt, in this order", p.debts.some((d) => d.name !== "Education loan") ? "bad" : "good",
+      p.debts.some((d) => d.name !== "Education loan") ? "Do next" : "Only the loan",
+      null,
+      "Paying off a 30% card is a guaranteed 30% return. No investment beats that.",
+      [
+        "Pay Capital One in full by the due date every month (set a Direct Debit for the full balance).",
+        "Don't start new Monzo Flex or Klarna plans. Finish the ones you have.",
+        "Keep paying the education loan as agreed. Overpay it only after the steps above.",
+      ],
+      p.debts.map((d, i) => [`${i + 1}. ${d.name}`, d.amount ? gbp0(d.amount) : d.monthly ? `${gbp0(d.monthly)}/mo` : d.inr ? inr(d.inr) : "—"]));
+  }
+
+  // 4. Lifestyle leaks
+  const leakActions = p.merchants.slice(0, 3).map((m) => `${m.name}: ${gbp0(m.perMonth)} a month is ${gbp0(m.perYear)} a year. Cutting it by a third saves ${gbp0(m.perYear / 3)} a year.`);
+  step("Plug the leaks", p.lifestyleOver > 0 ? "bad" : "good", p.lifestyleOver > 0 ? `${gbp0(p.lifestyleOver)}/mo over` : "Under control",
+    [gbp0(p.lifestyle), `a month on lifestyle (aim: ${gbp0(p.lifestyleTarget)}, 25% of income)`],
+    "Your biggest non-essential places, averaged per month:",
+    leakActions.length ? [...leakActions, "Give each one a monthly limit in Monthly budgets below. The month view will warn you."] : null,
+    p.merchants.map((m) => [`${icon(m.category)}  ${m.name}`, `${gbp0(m.perMonth)}/mo · ${gbp0(m.perYear)}/yr`]));
+
+  // 5. Subscriptions
+  if (p.subs.length) {
+    step("Cancel what you don't use", "todo", `${gbp0(p.subsPerYear)}/yr`,
+      [gbp0(p.subsPerYear / 12), "a month on repeat payments"],
+      "Go through each one. If you didn't use it last month, cancel it today.",
+      null,
+      p.subs.slice(0, 8).map((r) => [r.name, `${gbp(r.amount)} ${r.period}`]));
+  }
+
+  // 6. Goals
+  if (st && !st.done) {
+    step("Fund your goals", st.onTrack ? "good" : "bad", st.onTrack ? "On track" : `Short ${gbp0(st.gap)}/mo`,
+      [gbp0(st.perMonthNeeded), `a month for ${vault.data.goal.name}`],
+      `Give every goal its own pot and its own automatic transfer, so it never competes with spending. Details in Goals below.`,
+      null);
+  }
+
+  // 7. Invest
+  const investMonthly = Math.max(5000, Math.round(p.income * 0.1 / 1000) * 1000);
+  const fv10 = futureValue(investMonthly, 6, 10), fv20 = futureValue(investMonthly, 6, 20);
+  const ready = !p.debts.some((d) => d.name === "Capital One" || d.name === "Monzo Flex");
+  step("Make your money work", ready ? "todo" : "bad", ready ? "Next" : "After steps 2–3",
+    [gbp0(investMonthly), "a month, invested"],
+    `At a typical 6% a year that could grow to about ${gbp0(fv10)} in 10 years and ${gbp0(fv20)} in 20. Time in the market matters more than picking winners.`,
+    [
+      "Workplace pension: check you pay enough to get your employer's full match. It's free money.",
+      "Stocks & Shares ISA: up to £20,000 a year, and you pay no tax on the growth.",
+      "Pick one low-cost global index fund and add to it automatically every month.",
+      "Only invest money you won't need for at least 5 years. Wedding money stays in savings.",
+    ]);
+
+  $("plan-steps").replaceChildren(...steps);
 }
 
 const inr = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
