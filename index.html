@@ -79,15 +79,56 @@
     <section id="view-app" hidden>
       <nav class="tabs">
         <button data-tab="home" class="tab active">Home</button>
+        <button data-tab="import" class="tab">Add statement</button>
+        <button data-tab="tx" class="tab">Transactions</button>
         <button data-tab="settings" class="tab">Settings</button>
       </nav>
 
       <div id="tab-home" class="card">
-        <h1>Your vault is unlocked</h1>
-        <p>The secure foundation is ready. Importing your bank and card exports is the next step.</p>
+        <h1 id="home-title">This month</h1>
+        <div class="stats">
+          <div class="stat"><div class="stat-label">Spent</div><div class="stat-value" id="home-spent">£0</div></div>
+          <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="home-income">£0</div></div>
+        </div>
+        <p class="muted" id="home-note"></p>
         <h2>Accounts</h2>
-        <ul id="account-list" class="pill-list"></ul>
+        <ul id="account-list" class="account-list"></ul>
         <p class="muted" id="tx-count"></p>
+      </div>
+
+      <div id="tab-import" class="card" hidden>
+        <h1>Add a statement</h1>
+        <p class="muted">Download a statement as a <strong>CSV</strong> file from your banking app or website, then pick it here. The file is read on this phone only.</p>
+        <label>Which account is it from?
+          <select id="imp-account"></select></label>
+        <label>Statement file
+          <input type="file" id="imp-file" accept=".csv,text/csv,text/comma-separated-values,application/vnd.ms-excel"></label>
+        <p class="error" id="imp-error" role="alert"></p>
+
+        <div id="imp-preview" hidden>
+          <h2>Check before adding</h2>
+          <p id="imp-summary"></p>
+          <p class="warn" id="imp-flex" hidden></p>
+          <label class="check" id="imp-flip-row" hidden><input type="checkbox" id="imp-flip"> Swap money in and out <small>(tick this if your purchases below show as green money in)</small></label>
+          <ul id="imp-sample" class="tx-list"></ul>
+          <button type="button" id="imp-confirm">Add transactions</button>
+          <button type="button" class="secondary" id="imp-cancel">Cancel</button>
+        </div>
+
+        <div id="imp-done" hidden>
+          <p class="ok" id="imp-done-text"></p>
+          <p>Now save a backup so you don't lose this if anything happens to your phone.</p>
+          <button type="button" id="imp-backup">Save encrypted backup</button>
+          <button type="button" class="secondary" id="imp-another">Add another statement</button>
+        </div>
+      </div>
+
+      <div id="tab-tx" class="card" hidden>
+        <h1>Transactions</h1>
+        <input type="search" id="tx-search" placeholder="Search, e.g. Tesco" autocomplete="off">
+        <select id="tx-account"></select>
+        <p class="muted" id="tx-summary"></p>
+        <ul id="tx-list" class="tx-list"></ul>
       </div>
 
       <div id="tab-settings" class="card" hidden>

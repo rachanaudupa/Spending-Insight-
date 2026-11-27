@@ -18,6 +18,9 @@ Once installed, the app works in Airplane Mode.
 ### Why the Home Screen matters
 Safari may delete data from ordinary websites you haven't opened for 7 days. Apps added to the Home Screen are kept. The app shows a yellow warning if you've opened it in Safari instead.
 
+## Adding statements
+Open the app → **Add statement** → choose the account → pick the CSV file you downloaded from your bank (it'll be in the Files app, usually in Downloads). Check the preview, then tap **Add**. Adding the same statement twice is safe: nothing is duplicated. Afterwards, save a backup.
+
 ## Back up regularly
 Go to **Settings → Save encrypted backup → Save to Files** (iCloud Drive is fine). The backup is encrypted with your password, so it's safe to store anywhere. If you lose your phone or delete the app, a backup is the only way to get your data back. To restore on a new phone, install the app, then tap **Restore from a backup file**.
 
@@ -43,6 +46,6 @@ The only time anything is downloaded is when your phone fetches the app's own co
 
 ## Roadmap
 1. ✅ Secure foundation (this)
-2. Import CSV exports from all five accounts, remove duplicates, mask card numbers, spot transfers between your own accounts, and separate Monzo Flex
+2. ✅ Add statements (CSV) from all five accounts: duplicates skipped, card/account numbers hidden, transfers between your own accounts and card repayments not double-counted, Monzo Flex separated
 3. Categories you can edit, which learn from your corrections
 4. Dashboard: spending by category, monthly trends, subscriptions, budgets with warnings

@@ -97,6 +97,49 @@ def main():
         expect(page.locator("#view-app")).to_be_visible(timeout=20000)
         check("correct password unlocks", True)
 
+        # Add statements
+        fixtures = ROOT / "tests" / "fixtures"
+        for acct, f, n in [("monzo", "monzo.csv", 7), ("lloyds", "lloyds.csv", 5), ("capital-one", "capitalone.csv", 4)]:
+            page.click("[data-tab=import]")
+            page.select_option("#imp-account", acct)
+            page.set_input_files("#imp-file", str(fixtures / f))
+            expect(page.locator("#imp-preview")).to_be_visible()
+            expect(page.locator("#imp-confirm")).to_have_text(f"Add {n} transactions")
+            page.click("#imp-confirm")
+            expect(page.locator("#imp-done")).to_be_visible()
+        check("three statements added", "Added 4" in page.locator("#imp-done-text").inner_text())
+
+        page.click("[data-tab=import]")
+        page.click("#imp-another")
+        page.select_option("#imp-account", "lloyds")
+        page.set_input_files("#imp-file", str(fixtures / "lloyds.csv"))
+        expect(page.locator("#imp-confirm")).to_have_text("Nothing new to add")
+        check("adding the same statement again adds nothing", page.locator("#imp-confirm").is_disabled())
+        page.click("#imp-cancel")
+
+        page.select_option("#imp-account", "lloyds")
+        page.set_input_files("#imp-file", str(fixtures / "monzo.csv"))
+        expect(page.locator("#imp-error")).to_contain_text("Monzo")
+        check("wrong account choice is caught", True)
+
+        page.click("[data-tab=home]")
+        spent_txt = page.locator("#home-spent").inner_text(); print("  spent:", spent_txt)
+        check("home shows spending without double counting (£486)", spent_txt == "£486")
+        page.click("[data-tab=tx]")
+        check("transactions list shows all 16", page.locator("#tx-list li").count() == 16)
+        page.fill("#tx-search", "costa")
+        check("search works", page.locator("#tx-list li").count() == 2)
+        page.fill("#tx-search", "")
+        tx_text = page.locator("#tx-list").inner_text()
+        check("card and account numbers are hidden", "4929123412341234" not in tx_text and "****1234" in tx_text)
+
+        stored2 = page.evaluate("""() => new Promise((res) => {
+            const r = indexedDB.open('spending-insights');
+            r.onsuccess = () => { const t = r.result.transaction('vault').objectStore('vault').getAll();
+              t.onsuccess = () => res(JSON.stringify(t.result)); };
+        })""")
+        check("imported transactions are stored encrypted", "Tesco" not in stored2 and "COSTA" not in stored2)
+
         # Backup
         page.click("[data-tab=settings]")
         with page.expect_download() as dl:
@@ -104,7 +147,7 @@ def main():
         backup_path = Path(tempfile.mkdtemp()) / "backup.json"
         dl.value.save_as(backup_path)
         backup = backup_path.read_text()
-        check("backup file is encrypted", "Monzo" not in backup and json.loads(backup)["format"] == "spending-insights-vault")
+        check("backup file is encrypted", "Monzo" not in backup and "Tesco" not in backup and json.loads(backup)["format"] == "spending-insights-vault")
 
         # Offline start-up (service worker)
         page.evaluate("async () => { await navigator.serviceWorker.ready; }")
@@ -157,7 +200,7 @@ def main():
         page3.fill("#restore-pw", PW)
         page3.click("#restore-form button[type=submit]")
         expect(page3.locator("#view-app")).to_be_visible(timeout=20000)
-        check("backup restores on a new device", page3.locator("#account-list li").count() == 5)
+        check("backup restores on a new device, with transactions", "16 transactions" in page3.locator("#tx-count").inner_text())
         ctx3.close()
 
         check("no requests to any outside website during the whole test", not outside)

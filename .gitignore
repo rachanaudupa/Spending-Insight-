@@ -13,3 +13,6 @@ test-results/
 __pycache__/
 .DS_Store
 spending-insights-backup-*.json
+
+# Made-up sample statements used by the tests are fine to commit
+!tests/fixtures/*.csv

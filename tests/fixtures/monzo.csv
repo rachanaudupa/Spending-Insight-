@@ -1,0 +1,8 @@
+Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,Local amount,Local currency,Notes and #tags,Address,Receipt,Description,Category split,Money Out,Money In
+tx_0001,01/11/2026,09:12:00,Card payment,Tesco,🛒,Groceries,-23.45,GBP,-23.45,GBP,,,,"TESCO STORES 1234, LONDON",,-23.45,
+tx_0002,02/11/2026,12:00:00,Faster payment,ACME LTD,,Income,2500.00,GBP,2500.00,GBP,,,,ACME LTD SALARY,,,2500.00
+tx_0003,03/11/2026,08:00:00,Pot transfer,Wedding pot,,Savings,-500.00,GBP,-500.00,GBP,,,,Wedding pot,,-500.00,
+tx_0004,05/11/2026,19:30:00,Card payment,Netflix,,Entertainment,-10.99,GBP,-10.99,GBP,,,,NETFLIX.COM,,-10.99,
+tx_0005,06/11/2026,10:00:00,Faster payment,Lloyds,,Transfers,-200.00,GBP,-200.00,GBP,,,,TO LLOYDS 12345678 30-99-50,,-200.00,
+tx_0006,07/11/2026,14:00:00,Flex,Currys,,Shopping,-300.00,GBP,-300.00,GBP,,,,CURRYS via Monzo Flex,,-300.00,
+tx_0007,08/11/2026,14:00:00,Direct Debit,Capital One,,Bills,-150.00,GBP,-150.00,GBP,,,,CAPITAL ONE CARD PAYMENT,,-150.00,
