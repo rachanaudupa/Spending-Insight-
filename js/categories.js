@@ -31,7 +31,7 @@ const RULES = [
   ["Subscriptions", /netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|icloud|youtube premium|audible|now ?tv|chatgpt|openai|patreon|xbox|playstation|deezer|paramount|britbox/i],
   ["Phone & internet", /phone loan|phone plan|handset|mobile finance|\bee\b|vodafone|\bo2\b|three\.co|giffgaff|virgin media|\bbt\b|sky\b|talktalk|plusnet|hyperoptic|lebara|smarty|id mobile|voxi/i],
   ["Bills & utilities", /british gas|octopus|edf|e\.on|eon next|ovo|scottish power|thames water|\bwater\b|council tax|tv licen|insurance|aviva|admiral|direct line/i],
-  ["Rent & housing", /zedia|bric living|\brent\b|letting|estate agent|mortgage|landlord|openrent/i],
+  ["Rent & housing", /zedia|\bbric\b|\brent\b|letting|estate agent|mortgage|landlord|openrent/i],
   ["Transport", /\btfl\b|transport for london|trainline|lner|gwr|avanti|national rail|uber(?! ?eats)|bolt\b|addison lee|\bbus\b|citymapper|lime\b|santander cycles|parking|ringgo|paybyphone/i],
   ["Car & fuel", /\bshell\b|\bbp\b|esso|texaco|petrol|fuel|halfords|kwik fit|dvla|\bmot\b/i],
   ["Travel & holidays", /airbnb|booking\.com|hotel|easyjet|ryanair|british airways|jet2|wizz|expedia|hostel|premier inn|travelodge/i],

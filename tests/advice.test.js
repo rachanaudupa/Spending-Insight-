@@ -157,3 +157,8 @@ test("rent and India transfers are sorted from what Rachana told us", () => {
   assert.equal(categorise({ description: "Remitly", pence: -120000 }), "Sent to India");
   assert.equal(categorise({ description: "Remitly", pence: -40000, categoryByUser: "Wedding" }), "Wedding");
 });
+
+test("anything from Zedia or Bric is rent, whatever the amount", () => {
+  for (const d of ["ZEDIA LTD", "Zedia Bric Living", "BRIC LIVING LONDON", "FPO BRIC 12345"]) assert.equal(categorise({ description: d, pence: -61500 }), "Rent & housing");
+  assert.equal(categorise({ description: "Remitly India", pence: -40000 }), "Education loan");
+});
