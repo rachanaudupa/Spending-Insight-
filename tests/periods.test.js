@@ -89,3 +89,16 @@ test("Klarna Pay in 3: suggested from two bank payments, then shows what's left 
   const m = makePlan({ name: "Emirates", total: 61448, firstDate: "2026-10-01" });
   assert.deepEqual(m.instalments.map((i) => i.pence), [20482, 20483, 20483]);
 });
+
+test("safe to spend per week takes off bills and Klarna still to come before payday", async () => {
+  const { safeToSpend } = await import("../js/insights.js");
+  const recurring = [{ key: "zedia", name: "ZEDIA", category: "Rent & housing", period: "monthly", amount: 57000, lastDate: "2026-11-02" },
+    { key: "netflix", name: "NETFLIX", category: "Subscriptions", period: "monthly", amount: 1099, lastDate: "2026-11-20" }];
+  const txs = [tx("2026-11-26", -1099, "spend", "Subscriptions", { description: "NETFLIX" })];
+  const plans = [{ name: "Emirates", instalments: [{ date: "2026-11-30", pence: 20483 }] }];
+  const r = safeToSpend({ left: 100000, recurring, txs, start: "2026-11-25", todayIso: "2026-11-28", nextPayday: "2026-12-26", plans });
+  assert.deepEqual(r.still.map((x) => x.name), ["Klarna · Emirates", "ZEDIA"]);
+  assert.equal(r.free, 100000 - 57000 - 20483);
+  assert.equal(r.days, 28);
+  assert.equal(r.perWeek, Math.floor((r.free / 28) * 7));
+});

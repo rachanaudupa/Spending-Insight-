@@ -240,3 +240,7 @@ pre.layout { white-space:pre-wrap; word-break:break-word; font-size:.72rem; line
 .sub-row .why { color:var(--warn-ink); font-size:.82rem; }
 .sub-row button { padding:4px 12px; min-height:32px; font-size:.82rem; margin-top:6px; }
 .sub-row.kept { opacity:.55; }
+
+.safe { background:rgba(63,208,201,.10); border:1px solid rgba(63,208,201,.28); border-radius:16px; padding:12px 14px; margin:0 0 12px; }
+.safe-number { font-size:1.7rem; font-weight:800; letter-spacing:-.02em; color:#7ff0e8; font-variant-numeric:tabular-nums; }
+.safe details summary { margin-top:6px; font-size:.88rem; }

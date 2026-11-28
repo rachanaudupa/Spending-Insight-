@@ -160,6 +160,7 @@ def main():
         check("goal can be updated", True)
         page.click("[data-tab=home]")
         check("home leads with money left until payday", page.locator("#home-eyebrow").inner_text().lower() == "left until payday" and "of income" in page.locator("#home-rate").inner_text())
+        check("home shows safe to spend each week until payday", page.locator("#home-safe").is_visible() and "£" in page.locator("#home-safe-week").inner_text())
         check("home shows weekly fun money", "left of" in page.locator("#fun-left").inner_text() or "over" in page.locator("#fun-left").inner_text())
         check("home shows a card payment coming up", page.locator("#home-due li").count() >= 1)
         check("home shows the Klarna Emirates payment coming up", "Emirates" in page.locator("#home-due").inner_text())

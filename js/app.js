@@ -10,7 +10,7 @@ import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categ
 import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
-  payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans,
+  payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans, safeToSpend,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -179,11 +179,10 @@ function renderHome() {
   } else { rate.className = "chip neutral"; rate.textContent = "No pay found in this period"; }
 
   const others = periods.filter((q) => q.complete && q.start !== p.start).map((q) => rangeSummary(txs, q.start, q.end, withData));
+  $("home-safe").hidden = true;
   if (current && p.byPay && p.nextPayday) {
-    const lastData = txs[0]?.date || today;
-    const from = lastData > today ? lastData : today;
-    const daysLeft = Math.max(1, daysBetween(from, p.nextPayday));
-    $("home-vs").textContent = kept > 0 ? `about ${gbp0(kept / daysLeft)} a day for ${daysLeft} day${daysLeft === 1 ? "" : "s"}` : "";
+    renderSafe(txs, withData, p, kept, today);
+    $("home-vs").textContent = "";
   } else if (others.length) {
     const usual = others.reduce((s2, o) => s2 + (o.income - o.spent), 0) / others.length;
     const diff = Math.round(kept - usual);
@@ -226,6 +225,21 @@ function renderHome() {
   renderFun(txs, withData, today);
   renderTrend(txs, withData, periods);
   renderAccounts(txs);
+}
+
+function renderSafe(txs, withData, p, kept, today) {
+  const recurring = findRecurring(txs, withData);
+  const r = safeToSpend({ left: kept, recurring, txs, start: p.start, todayIso: today, nextPayday: p.nextPayday, plans: vault.data.plans });
+  if (!r) return;
+  $("home-safe").hidden = false;
+  $("home-safe-week").textContent = gbp0(r.perWeek);
+  $("home-safe-note").textContent = r.free > 0
+    ? `${gbp0(r.perDay)} a day for ${r.days} day${r.days === 1 ? "" : "s"}` + (r.committed ? `, after ${gbp0(r.committed)} of bills and Klarna still to come.` : ".")
+    : `Your bills and Klarna still to come (${gbp0(r.committed)}) are more than what's left. Spend only on essentials until payday.`;
+  $("home-safe-more").hidden = !r.still.length;
+  $("home-safe-list").replaceChildren(...r.still.map((x) => {
+    const li = el("li"); li.append(el("span", "", `${icon(x.category)} ${x.name} · ${shortDate(x.date)}`), el("span", "", gbp(x.pence))); return li;
+  }));
 }
 
 function renderAccounts(txs) {

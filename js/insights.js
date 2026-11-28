@@ -558,3 +558,27 @@ export function suggestPlans(txs, plans = [], dismissed = {}) {
     })
     .filter((s) => !dismissed[s.id]);
 }
+
+/**
+ * Safe to spend each week until payday: money left, minus regular payments
+ * and Klarna instalments still to come before payday.
+ */
+export function safeToSpend({ left, recurring, txs, start, todayIso, nextPayday, plans = [] }) {
+  const still = [];
+  if (!nextPayday || nextPayday <= todayIso) return null;
+  for (const r of recurring) {
+    if (r.period !== "monthly") continue;
+    const seen = txs.some((t) => t.date >= start && merchantKey(t.description) === r.key && t.pence < 0);
+    if (seen) continue;
+    const expected = addMonthSameDay(r.lastDate);
+    if (expected < nextPayday) still.push({ name: r.name, category: r.category, pence: r.amount, date: expected < todayIso ? todayIso : expected });
+  }
+  for (const pl of plans) for (const i of pl.instalments) {
+    if (i.date >= todayIso && i.date < nextPayday) still.push({ name: `Klarna · ${pl.name}`, category: "Shopping", pence: i.pence, date: i.date });
+  }
+  still.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const committed = still.reduce((s, x) => s + x.pence, 0);
+  const days = Math.max(1, daysBetween(todayIso, nextPayday));
+  const free = Math.max(0, left - committed);
+  return { still, committed, free, days, perWeek: Math.floor((free / days) * 7), perDay: Math.floor(free / days) };
+}
