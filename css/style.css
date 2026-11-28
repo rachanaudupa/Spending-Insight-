@@ -523,3 +523,17 @@ input, select { background:#14120e; border-color:rgba(230,192,104,.18); }
 @keyframes bandIn { from { opacity:0; } to { opacity:1; } }
 .flow-name { fill:#f6f1e4; font-size:12px; font-weight:700; }
 .flow-val { fill:#9a927f; font-size:11px; }
+
+/* Where it's kept */
+.sheet.tall { max-height:85vh; overflow-y:auto; }
+.info-sec { padding:12px 0; border-bottom:1px solid rgba(230,192,104,.12); }
+.info-sec:last-child { border-bottom:0; }
+.info-head { display:flex; align-items:center; gap:10px; margin-bottom:4px; }
+.info-icon { font-size:1.2rem; }
+.info-name { font-weight:700; }
+.info-amt { margin-left:auto; font-weight:800; color:#e6c068; font-variant-numeric:tabular-nums; }
+.info-amt.neg { color:var(--neg); }
+.info-list li { font-size:.85rem; }
+.info-list li span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#info-close { width:32px; height:32px; min-height:32px; font-size:.9rem; }
+.sheet { background:linear-gradient(170deg, #17130a, #0a0908 60%); border-top:1px solid rgba(230,192,104,.3); }

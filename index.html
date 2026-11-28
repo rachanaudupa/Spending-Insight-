@@ -174,7 +174,7 @@
           <div class="hero-sub" id="mo-vs"></div>
           <div class="stats two">
             <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="mo-in">£0</div></div>
-            <div class="stat"><div class="stat-label">Kept</div><div class="stat-value" id="mo-kept">£0</div></div>
+            <div class="stat tap" id="mo-kept-box"><div class="stat-label">Kept ›</div><div class="stat-value" id="mo-kept">£0</div></div>
           </div>
         </div>
         <div class="card">
@@ -381,6 +381,15 @@
           <div class="sort-chips" id="sort-chips"></div>
           <p class="muted small center">Swipe the card left to skip.</p>
           <button type="button" class="secondary wide" id="sort-close">Done</button>
+        </div>
+      </div>
+
+      <!-- WHERE IT'S KEPT -->
+      <div class="sheet-backdrop" id="info" hidden>
+        <div class="sheet tall" role="dialog" aria-labelledby="info-title">
+          <div class="sheet-grab"></div>
+          <div class="tile-head"><span id="info-title">Where it's kept</span><button type="button" class="round-btn push" id="info-close" aria-label="Close">✕</button></div>
+          <div id="info-body"></div>
         </div>
       </div>
 

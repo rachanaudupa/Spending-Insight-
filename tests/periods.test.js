@@ -159,3 +159,19 @@ test("smart: unusual spends, money score, badges, tip", async () => {
   assert.ok(b.some((x) => x.id === "wed-2500") && b.some((x) => x.id === "saver-20"));
   assert.equal(typeof dailyTip({ todayIso: "2026-11-28" }), "string");
 });
+
+test("where kept: bank accounts, pots and the rest add up to what you kept", async () => {
+  const { whereKept } = await import("../js/insights.js");
+  const txs = [
+    { accountId: "lloyds", date: "2026-11-01", pence: 200000, kind: "income", description: "SALARY", category: "Other" },
+    { accountId: "lloyds", date: "2026-11-02", pence: -50000, kind: "transfer", description: "TO MONZO", category: "Other" },
+    { accountId: "monzo", date: "2026-11-02", pence: 50000, kind: "transfer", description: "FROM LLOYDS", category: "Other" },
+    { accountId: "monzo", date: "2026-11-03", pence: -30000, kind: "transfer", description: "Wedding pot", category: "Other" },
+    { accountId: "monzo", date: "2026-11-04", pence: -5000, kind: "spend", description: "TESCO", category: "Groceries" },
+  ];
+  const w = whereKept(txs, "2026-11-01", "2026-11-30", new Set(["lloyds", "monzo"]));
+  assert.equal(w.kept, 195000);
+  assert.deepEqual(w.accounts.map((a) => [a.id, a.net]), [["lloyds", 150000], ["monzo", 15000]]);
+  assert.equal(w.potsNet, 30000);
+  assert.equal(w.other, 0);
+});

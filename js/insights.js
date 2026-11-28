@@ -826,3 +826,26 @@ export function flowOf(txs, start, end, withData) {
   const kept = Math.max(0, sum.income - sum.spent);
   return { income: sum.income, parts: [...GROUPS.map((n) => ({ name: n, pence: Math.max(0, g[n]) })), { name: "Kept", pence: kept }].filter((x) => x.pence > 0) };
 }
+
+/** Pot transfers (Monzo), split into the wedding pot and other pots. */
+export function potMoves(txs, wedding, since = "0000-00-00") {
+  return txs.filter((t) => t.kind === "transfer" && t.accountId === "monzo" && POT_RE.test(t.description) && t.date > since
+    && (wedding ? /wedding/i.test(t.description) : !/wedding/i.test(t.description)));
+}
+
+/**
+ * Where the money you kept in a period actually is: what stayed in each bank
+ * account, what went into pots, and anything else (card payments etc.).
+ */
+export function whereKept(txs, start, end, withData) {
+  const sum = rangeSummary(txs, start, end, withData);
+  const kept = sum.income - sum.spent;
+  const inRange = (t) => t.date >= start && t.date <= end;
+  const pots = txs.filter((t) => inRange(t) && t.kind === "transfer" && t.accountId === "monzo" && POT_RE.test(t.description));
+  const potsNet = -pots.reduce((s, t) => s + t.pence, 0);
+  const accounts = ["lloyds", "monzo"].map((id) => ({
+    id, net: txs.filter((t) => inRange(t) && t.accountId === id).reduce((s, t) => s + t.pence, 0),
+  })).filter((a) => txs.some((t) => t.accountId === a.id));
+  const placed = accounts.reduce((s, a) => s + a.net, 0) + potsNet;
+  return { kept, accounts, potsNet, pots, other: kept - placed };
+}

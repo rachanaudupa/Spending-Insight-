@@ -12,7 +12,7 @@ import {
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
   payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans, safeToSpend,
   GROUPS, GROUP_ICON, GROUP_DEFAULT_CATEGORY, balanceNow, potNow,
-  predictPayday, unusualSpends, moneyScore, weeksHistory, badges, dailyTip, flowOf, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
+  predictPayday, unusualSpends, moneyScore, weeksHistory, badges, dailyTip, flowOf, potMoves, whereKept, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -402,7 +402,7 @@ function renderHome() {
   stagger($("tab-home"));
 }
 $("score-card").addEventListener("click", () => openStories("score"));
-$("wed-card").addEventListener("click", () => switchTab("settings", { open: "goals" }));
+$("wed-card").addEventListener("click", () => showSavingsSheet());
 
 // ---- confetti -----------------------------------------------------------------
 function celebrate(text) {
@@ -549,7 +549,78 @@ function renderFlow(target, flow) {
 for (const [blk, detail] of [["blk-money", "money-list"], ["blk-owe", "owe-list"], ["blk-week", "week-detail"]]) {
   $(blk).addEventListener("click", () => { const d = $(detail); d.hidden = !d.hidden; $(blk).classList.toggle("open", !d.hidden); });
 }
-$("blk-save").addEventListener("click", () => switchTab("settings", { open: "goals" }));
+$("blk-save").addEventListener("click", () => showSavingsSheet());
+
+// ---- "where is it kept?" sheets ----------------------------------------------
+function openInfo(title, nodes) {
+  $("info-title").textContent = title;
+  $("info-body").replaceChildren(...nodes);
+  $("info").hidden = false;
+  requestAnimationFrame(() => $("info").classList.add("open"));
+}
+function closeInfo() {
+  $("info").classList.remove("open");
+  setTimeout(() => { $("info").hidden = true; }, reduceMotion() ? 0 : 250);
+}
+$("info-close").addEventListener("click", closeInfo);
+$("info").addEventListener("click", (e) => { if (e.target === $("info")) closeInfo(); });
+
+// In lists of pot moves, money leaving the main account is money going *into* the pot (+).
+function infoSection(icon, title, amount, note, txList, plain = false) {
+  const sec = el("div", "info-sec");
+  const head = el("div", "info-head");
+  head.append(el("span", "info-icon", icon), el("span", "info-name", title), el("span", "info-amt" + (amount < 0 ? " neg" : ""), (amount < 0 ? "-" : "") + gbp(Math.abs(amount))));
+  sec.append(head);
+  if (note) sec.append(el("div", "muted small", note));
+  if (txList?.length) {
+    const ul = el("ul", "mini-list info-list");
+    for (const t of txList.slice(0, 30)) {
+      const li = el("li");
+      li.append(el("span", "", `${shortDate(t.date)} · ${t.description}`), el("span", "", (plain ? "" : t.pence > 0 ? "−" : "+") + gbp(Math.abs(t.pence))));
+      ul.append(li);
+    }
+    if (txList.length > 30) ul.append(el("li", "muted small", `…and ${txList.length - 30} more`));
+    sec.append(ul);
+  }
+  return sec;
+}
+
+function showSavingsSheet() {
+  const { txs, withData } = core();
+  const sv = vault.data.savings;
+  const wMoves = potMoves(txs, true, sv.wedding?.asOf);
+  const eMoves = potMoves(txs, false, sv.emergency?.asOf);
+  const wPaid = txs.filter((t) => t.category === "Wedding" && spendValue(t, withData) !== 0).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const paidTotal = wPaid.reduce((s, t) => s + spendValue(t, withData), 0);
+  const nodes = [];
+  nodes.push(infoSection("💍", "Monzo wedding pot", weddingPot(),
+    (sv.wedding?.pence ? `${gbp(sv.wedding.pence)} you had on ${shortDate(sv.wedding.asOf)}, plus these moves. ` : "") + (wMoves.length ? "Money moved in (+) and out (−) of the pot:" : "No moves into a wedding pot found in your Monzo statements."), wMoves));
+  nodes.push(infoSection("🇮🇳", "Already paid for the wedding", paidTotal,
+    wPaid.length ? "Sent to India or paid to wedding suppliers. This money is spent on the wedding, so it counts towards it:" : "Nothing marked as Wedding yet. Transfers to India of about £500 go here automatically.",
+    wPaid.map((t) => ({ ...t, pence: -spendValue(t, withData) })), true));
+  nodes.push(infoSection("🛟", "Emergency fund (other Monzo pots)", emergencyPot(),
+    (sv.emergency?.pence ? `${gbp(sv.emergency.pence)} you had on ${shortDate(sv.emergency.asOf)}, plus these moves. ` : "") + (eMoves.length ? "Money moved in (+) and out (−) of your other pots:" : "No moves into other savings pots found yet."), eMoves));
+  openInfo("Where your savings are", nodes);
+}
+
+function showKeptSheet(p) {
+  const { txs, withData } = core();
+  const w = whereKept(txs, p.start, p.end, withData);
+  const nodes = [el("p", "muted small", `You kept ${gbp(w.kept)} (pay in minus spending) between ${shortDate(p.start)} and ${shortDate(p.end)}. Here's where it is:`)];
+  for (const a of w.accounts) {
+    nodes.push(infoSection(a.id === "lloyds" ? "🏦" : "💳", `Stayed in ${accountName(a.id)}`, a.net,
+      a.net >= 0 ? `${accountName(a.id)} went up by this much over the period.` : `${accountName(a.id)} went down by this much (money moved out, for example to your other account).`));
+  }
+  if (w.pots.length) nodes.push(infoSection("🫙", "Moved into Monzo pots", w.potsNet, "Pot transfers in this period:", w.pots.map((t) => ({ ...t, pence: t.pence }))));
+  if (Math.abs(w.other) >= 100) nodes.push(infoSection("🔁", "Card and Flex payments", w.other,
+    "Money that paid off cards, Flex or Klarna for things already counted as spending, or that came in from outside your statements."));
+  openInfo("Where you kept it", nodes);
+}
+$("mo-kept-box").addEventListener("click", () => {
+  const periods = payPeriods(vault.data.transactions, todayIso());
+  const p = periods.find((q) => q.start === selectedStart) || periods[0];
+  if (p) showKeptSheet(p);
+});
 
 function groupRow(group, value, of, right, onClick, extra) {
   const li = el("li", "group-row tap");
