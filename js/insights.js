@@ -824,7 +824,7 @@ export function flowOf(txs, start, end, withData) {
   const sum = rangeSummary(txs, start, end, withData);
   const g = groupTotals(txs, start, end, withData);
   const kept = Math.max(0, sum.income - sum.spent);
-  return { income: sum.income, parts: [...GROUPS.map((n) => ({ name: n, pence: Math.max(0, g[n]) })), { name: "Kept", pence: kept }].filter((x) => x.pence > 0) };
+  return { income: sum.income, parts: [...GROUPS.map((n) => ({ name: n, pence: Math.max(0, g[n]) })), { name: "Left over", pence: kept }].filter((x) => x.pence > 0) };
 }
 
 /** Pot transfers (Monzo), split into the wedding pot and other pots. */

@@ -222,7 +222,7 @@ function oweItems(txs) {
 }
 
 const GOLD = "#e6c068";
-const GROUP_COLOR = { Bills: "#c9a227", Food: "#e76624", Transport: "#338ced", Fun: "#c48bff", Other: "#8f98aa", Kept: "#3fd0a0" };
+const GROUP_COLOR = { Bills: "#c9a227", Food: "#e76624", Transport: "#338ced", Fun: "#c48bff", Other: "#8f98aa", "Left over": "#3fd0a0" };
 
 /** Everything the home screen and the stories need, worked out once. */
 function homeModel() {
@@ -450,8 +450,8 @@ function buildStories(m) {
     line: `left when you're paid in ${pred.days} days`, sub: pred.landing >= 0 ? "On course. Keep going." : "Keep the rest of this week to essentials." });
   const flow = flowOf(txs, p.start, p.end, withData);
   if (flow.income > 0) {
-    const kept = flow.parts.find((x) => x.name === "Kept")?.pence || 0;
-    s.push({ id: "pay", bg: "s3", kicker: "Your pay so far", big: gbp0(kept), line: `kept from ${gbp0(flow.income)}`, sub: flow.parts.filter((x) => x.name !== "Kept").map((x) => `${x.name} ${gbp0(x.pence)}`).join(" · ") });
+    const kept = flow.parts.find((x) => x.name === "Left over")?.pence || 0;
+    s.push({ id: "pay", bg: "s3", kicker: "Your pay so far", big: gbp0(kept), line: `left over from ${gbp0(flow.income)} pay`, sub: flow.parts.filter((x) => x.name !== "Left over").map((x) => `${x.name} ${gbp0(x.pence)}`).join(" · ") });
   }
   if (unusual.length) s.push({ id: "unusual", bg: "s4", kicker: "Stood out", big: gbp0(unusual[0].amt), line: unusual[0].t.description, sub: unusual[0].why });
   s.push({ id: "score", bg: "s5", kicker: "Money score", big: `${score.score}`, line: `out of 100 · ${scoreWord(score.score)}`, sub: score.parts.map((x) => `${x.name} ${x.got}/${x.max}`).join(" · ") });
@@ -603,18 +603,19 @@ function showSavingsSheet() {
   openInfo("Where your savings are", nodes);
 }
 
-function showKeptSheet(p) { openInfo("Where you kept it", keptNodes(p)); }
+function showKeptSheet(p) { openInfo("Left over from your pay", keptNodes(p)); }
 function keptNodes(p) {
   const { txs, withData } = core();
   const w = whereKept(txs, p.start, p.end, withData);
-  const nodes = [el("p", "muted small", `${gbp(w.kept)} kept (pay in minus spending), ${shortDate(p.start)} – ${shortDate(p.end)}. It's here:`)];
+  const end = txs[0] && txs[0].date < p.end ? txs[0].date : p.end;
+  const nodes = [el("p", "muted small", `Your pay in minus your spending from ${shortDate(p.start)} to ${shortDate(end)}. This is not a bank balance: it's how much your accounts went up (or down) because of this pay period.`)];
   for (const a of w.accounts) {
-    nodes.push(infoSection(a.id === "lloyds" ? "🏦" : "💳", `Stayed in ${accountName(a.id)}`, a.net,
-      a.net >= 0 ? `${accountName(a.id)} went up by this much over the period.` : `${accountName(a.id)} went down by this much (money moved out, for example to your other account).`));
+    nodes.push(infoSection(a.id === "lloyds" ? "🏦" : "💳", `${accountName(a.id)} ${a.net >= 0 ? "went up by" : "went down by"}`, a.net,
+      a.net >= 0 ? "" : "More went out of it than came in (for example money moved to your other account)."));
   }
-  if (w.pots.length) nodes.push(infoSection("🫙", "Moved into Monzo pots", w.potsNet, "Pot transfers in this period:", w.pots.map((t) => ({ ...t, pence: t.pence }))));
-  if (Math.abs(w.other) >= 100) nodes.push(infoSection("🔁", "Card and Flex payments", w.other,
-    "Money that paid off cards, Flex or Klarna for things already counted as spending, or that came in from outside your statements."));
+  if (w.pots.length) nodes.push(infoSection("🫙", "Moved into Monzo pots", w.potsNet, "", w.pots));
+  if (Math.abs(w.other) >= 100) nodes.push(infoSection("🔁", w.other < 0 ? "Paid off cards, Flex and Klarna" : "Other", w.other,
+    w.other < 0 ? "Money from your bank that paid off cards for things already counted as spending." : "Money that came from outside the statements you've added."));
   return nodes;
 }
 $("mo-kept-box").addEventListener("click", () => {
@@ -794,8 +795,8 @@ function renderMonths() {
   } else { $("mo-vs").textContent = "First month in your statements"; $("mo-vs").className = "hero-sub"; }
   $("mo-vs-label").textContent = pg ? "vs last month" : "";
   renderFlow($("flow"), flowOf(txs, p.start, p.end, withData));
-  $("mo-kept-title").textContent = `Where your ${signed0(sum.income - sum.spent)} is kept`;
-  $("mo-kept-body").replaceChildren(...keptNodes(p).slice(1));
+  $("mo-kept-title").textContent = `Left over from your pay: ${signed0(sum.income - sum.spent)}`;
+  $("mo-kept-body").replaceChildren(...keptNodes(p));
   const max = Math.max(1, ...Object.values(g));
   $("mo-groups").replaceChildren(...GROUPS.map((name) => {
     const v = g[name];
