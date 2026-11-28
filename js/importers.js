@@ -2,7 +2,7 @@
 //
 // - Recognises Monzo and Lloyds exports exactly, and reads other layouts
 //   (Capital One, Klarna, anything similar) by recognising common column names.
-// - Never keeps account numbers, sort codes or balances. Long numbers inside
+// - Never keeps account numbers or sort codes (balances are kept, encrypted). Long numbers inside
 //   descriptions (card numbers etc.) are masked to the last 4 digits.
 // - Amounts are stored in pence: negative = money out, positive = money in.
 import { parseCsv } from "./csv.js";
@@ -123,6 +123,7 @@ export function readStatement(text, accountId, accounts, opts = {}) {
     .map((n) => h.indexOf(n)).filter((i) => i !== -1 && i !== m.description);
   const account = accounts.find((a) => a.id === accountId);
   const singleAmount = m.amount !== -1;
+  const balCol = account?.kind === "bank" ? h.findIndex((c) => c === "balance" || c === "running balance" || c === "balance (£)") : -1;
 
   const parsed = [];
   const skipped = [];
@@ -154,7 +155,9 @@ export function readStatement(text, accountId, accounts, opts = {}) {
     // into the main account when you "flex" something stays there and is
     // treated as an internal move.)
     if (source === "monzo" && accountId === "monzo" && pence < 0 && isFlexRow(type, category, description)) acct = "monzo-flex";
-    parsed.push({ date, pence, description, bankCategory: category, type, sourceId: get("id"), accountId: acct });
+    const balRaw = balCol === -1 ? "" : (row[balCol] ?? "").trim();
+    const bal = balRaw ? parseAmount(balRaw) : null;
+    parsed.push({ date, pence, description, bankCategory: category, type, sourceId: get("id"), accountId: acct, bal: Number.isFinite(bal) ? bal : null });
   }
 
   // Card statements often show purchases as positive numbers. If most rows on
@@ -185,8 +188,17 @@ export function readStatement(text, accountId, accounts, opts = {}) {
     };
   });
 
+  // The account balance after the newest payment (bank files that show it).
+  let balance = null, balanceDate = null;
+  const withBal = parsed.filter((t) => t.bal !== null);
+  if (withBal.length) {
+    const newestFirst = withBal[0].date >= withBal.at(-1).date;
+    const ordered = newestFirst ? withBal : [...withBal].reverse();
+    balance = ordered[0].bal; balanceDate = ordered[0].date;
+  }
+
   return {
-    source, transactions, skipped, suggestedFlip, flipped: flip,
+    source, transactions, skipped, suggestedFlip, flipped: flip, balance, balanceDate, statementDate: balanceDate,
     flexCount: transactions.filter((t) => t.accountId === "monzo-flex" && accountId === "monzo").length,
   };
 }
@@ -390,7 +402,7 @@ function readLloydsRows(lines) {
     }
     if (!sign) sign = IN_CODES.test(t.type) ? 1 : -1;
     if (t.balance !== null) prev = t.balance;
-    return { date: t.date, pence: sign * t.amt, description: t.description, type: t.type };
+    return { date: t.date, pence: sign * t.amt, description: t.description, type: t.type, balance: t.balance };
   });
 }
 
@@ -447,7 +459,7 @@ export function readBankPdf(lines, accountId) {
     if (!sign) sign = IN_CODES.test(desc) ? 1 : OUT_CODES.test(desc) ? -1 : -1;
     if (bal !== null) prev = bal;
     else if (prev !== null) prev += sign * amt;
-    parsed.push({ date, pence: sign * amt, description: maskSensitive(desc.replace(/^(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\s+/, "").replace(/\s+(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)$/, "")), type: (desc.match(/\b(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\b/) || [""])[0] });
+    parsed.push({ date, balance: bal, pence: sign * amt, description: maskSensitive(desc.replace(/^(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\s+/, "").replace(/\s+(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)$/, "")), type: (desc.match(/\b(FPI|FPO|DEB|DD|SO|CPT|TFR|BGC|BP|CHQ|PAY)\b/) || [""])[0] });
   }
 
   return finishPdf(parsed, accountId, statementDate);
@@ -461,8 +473,11 @@ function finishPdf(parsed, accountId, statementDate) {
     seen.set(base, n);
     return { key: `${base}|${n}`, accountId, date: t.date, pence: t.pence, description: t.description, bankCategory: "", type: t.type };
   });
-  return { source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0, balance: null,
-    statementDate: statementDate || new Date().toISOString().slice(0, 10) };
+  // Bank statements: the balance after the last payment is the account balance.
+  const last = [...parsed].reverse().find((t) => typeof t.balance === "number" && Number.isFinite(t.balance));
+  return { source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0,
+    balance: last ? last.balance : null, balanceDate: last ? last.date : null,
+    statementDate: last ? last.date : statementDate || new Date().toISOString().slice(0, 10) };
 }
 
 /**

@@ -127,3 +127,17 @@ test("weekly budget: bills off first, Sunday weeks, overspend spread over the we
   assert.equal(b.left, b.spendable - 32000);
   assert.equal(b.lastWeek.leftover, base1 - 30000);
 });
+
+test("balances and pots roll forward from the last known amount", async () => {
+  const { balanceNow, potNow } = await import("../js/insights.js");
+  const txs = [
+    { accountId: "monzo", date: "2026-11-20", pence: -2000, kind: "spend", description: "TESCO" },
+    { accountId: "monzo", date: "2026-11-21", pence: -50000, kind: "transfer", description: "Wedding pot" },
+    { accountId: "monzo", date: "2026-11-10", pence: -999, kind: "spend", description: "OLD" },
+    { accountId: "lloyds", date: "2026-11-20", pence: -100, kind: "spend", description: "X" },
+  ];
+  assert.deepEqual(balanceNow("monzo", txs, { pence: 100000, asOf: "2026-11-15" }).pence, 100000 - 2000 - 50000);
+  assert.equal(balanceNow("monzo", txs, null), null);
+  assert.equal(potNow({ pence: 100000, asOf: "2026-11-15" }, txs, true), 150000);
+  assert.equal(potNow({ pence: 30000, asOf: "2026-11-15" }, txs, false), 30000);
+});

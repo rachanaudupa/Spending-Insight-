@@ -84,33 +84,50 @@
     <section id="view-app" hidden>
       <!-- HOME -->
       <div id="tab-home" class="pane">
-        <div id="nudges"></div>
+        <div class="card setup-card" id="setup-balances" hidden>
+          <div class="tile-head"><span class="tile-icon">✍️</span><span>One quick thing</span></div>
+          <p class="muted small">Your statements don't show these. Type them in once from your banking apps. After that the app keeps them up to date from your statements.</p>
+          <div id="setup-fields"></div>
+          <div class="btn-row"><button type="button" id="setup-save">Save</button><button type="button" class="link" id="setup-skip">Later</button></div>
+        </div>
 
-        <div class="hero-card glow" id="hero">
-          <div class="eyebrow" id="hero-eyebrow">Left to spend this week</div>
-          <div class="hero-big" id="hero-big">£0</div>
-          <div class="hero-sub" id="hero-sub"></div>
+        <div class="card block tap" id="blk-money">
+          <div class="blk-label">💷 Money in your accounts</div>
+          <div class="blk-number" id="money-total">£0</div>
+          <div class="blk-note" id="money-note"></div>
+          <ul class="mini-list blk-detail" id="money-list" hidden></ul>
+        </div>
+
+        <div class="card block tap" id="blk-owe">
+          <div class="blk-label">💳 You owe</div>
+          <div class="blk-number owe" id="owe-total">£0</div>
+          <div class="blk-note" id="owe-note"></div>
+          <ul class="mini-list blk-detail" id="owe-list" hidden></ul>
+        </div>
+
+        <div class="card block tap" id="blk-save">
+          <div class="blk-label">🏦 Your savings</div>
+          <div class="blk-number save" id="save-total">£0</div>
+          <div id="save-list"></div>
+        </div>
+
+        <div class="card block hero-block tap" id="blk-week">
+          <div class="blk-label">🛍️ Safe to spend this week</div>
+          <div class="blk-number" id="hero-big">£0</div>
+          <div class="blk-note" id="hero-sub"></div>
           <div class="progress glow-bar" id="hero-bar"><span></span></div>
-          <div class="hero-foot muted small" id="hero-foot"></div>
+          <div class="blk-note" id="hero-foot"></div>
+          <div class="blk-detail" id="week-detail" hidden>
+            <ul class="groups" id="week-groups"></ul>
+          </div>
         </div>
 
-        <div class="card tile" id="card-left">
-          <div class="tile-head"><span class="tile-icon">💷</span><span>Left until payday</span></div>
-          <div class="tile-number" id="left-num">£0</div>
-          <div class="muted small" id="left-note"></div>
-        </div>
-
-        <div class="card tile" id="card-week">
-          <div class="tile-head"><span class="tile-icon">🗓️</span><span>This week</span><span class="muted small push" id="week-range"></span></div>
-          <ul class="groups" id="week-groups"></ul>
-        </div>
+        <div id="nudges"></div>
 
         <div class="card tile" id="card-bills">
           <div class="tile-head"><span class="tile-icon">⏰</span><span>Coming up</span><span class="muted small push" id="bills-total"></span></div>
           <ul class="mini-list" id="bills-list"></ul>
         </div>
-
-        <div class="rings" id="rings"></div>
       </div>
 
       <!-- MONTHS -->
@@ -260,7 +277,7 @@
               <label>Goal name <input type="text" id="goal-name" maxlength="40"></label>
               <label>Amount needed (£) <input type="number" id="goal-target" min="0" step="50" inputmode="decimal"></label>
               <label>Needed by <input type="date" id="goal-date"></label>
-              <label>Saved for it so far (£) <small>(money put aside, not yet spent)</small>
+              <label>In your wedding pot now (£)
                 <input type="number" id="goal-saved" min="0" step="10" inputmode="decimal"></label>
               <p class="muted small" id="goal-pot-hint"></p>
               <button type="button" id="goal-save">Save goal</button>

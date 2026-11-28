@@ -121,3 +121,18 @@ test("card PDF: payment due date and minimum payment", () => {
   assert.equal(r.statementDate, "2026-11-15");
   assert.equal(r.transactions.length, 7);
 });
+
+test("bank statements give the account balance after the last payment", async () => {
+  const fs = await import("node:fs");
+  const { readStatement, readBankPdf } = await import("../js/importers.js");
+  const csv = readStatement(fs.readFileSync(new URL("./fixtures/lloyds.csv", import.meta.url), "utf8"), "lloyds", accounts);
+  assert.equal(csv.balance, 111560);
+  assert.equal(csv.balanceDate, "2026-11-11");
+  const pdf = readBankPdf([
+    "01 Nov 26  BALANCE BROUGHT FORWARD  1,000.00",
+    "01 Nov 26  ACME LTD SALARY  BGC  2,500.00  3,500.00",
+    "02 Nov 26  OPENRENT  FPO  900.00  2,600.00",
+  ], "lloyds");
+  assert.equal(pdf.balance, 260000);
+  assert.equal(pdf.balanceDate, "2026-11-02");
+});

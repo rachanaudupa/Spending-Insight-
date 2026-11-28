@@ -11,7 +11,7 @@ import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
   payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans, safeToSpend,
-  GROUPS, GROUP_ICON, GROUP_DEFAULT_CATEGORY, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
+  GROUPS, GROUP_ICON, GROUP_DEFAULT_CATEGORY, balanceNow, potNow, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -184,63 +184,120 @@ function core() {
 
 function goalNumbers(withData) {
   const txs = vault.data.transactions;
-  const g = vault.data.goal;
+  const g = goalNow();
   const paid = weddingPaid(txs, withData);
   const avg = txs.length ? averages(txs, withData) : null;
   const st = avg ? goalStatus(g, avg, todayIso(), paid) : null;
-  return { g, paid, avg, st, progress: (g.saved || 0) + paid };
+  return { g, paid, avg, st, progress: g.saved + paid };
 }
 
-// ---- HOME -------------------------------------------------------------------
+// ---- HOME: four plain blocks ------------------------------------------------
+const weddingPot = () => potNow(vault.data.savings.wedding, vault.data.transactions, true);
+const emergencyPot = () => potNow(vault.data.savings.emergency, vault.data.transactions, false);
+const goalNow = () => ({ ...vault.data.goal, saved: weddingPot() });
+
+function moneyAccounts(txs) {
+  return ["monzo", "lloyds"].map((id) => ({ id, name: accountName(id), now: balanceNow(id, txs, vault.data.balances[id]), has: txs.some((t) => t.accountId === id) }));
+}
+
+function oweItems(txs) {
+  const today = todayIso();
+  const items = [];
+  const cap = vault.data.balances["capital-one"];
+  if (cap) {
+    const after = txs.filter((t) => t.accountId === "capital-one" && t.date > cap.asOf).reduce((s, t) => s + t.pence, 0);
+    items.push({ name: "Capital One", pence: Math.max(0, cap.pence - after) });
+  }
+  const flexTx = txs.filter((t) => t.accountId === "monzo-flex");
+  if (flexTx.length) items.push({ name: "Monzo Flex", pence: Math.max(0, -flexTx.reduce((s, t) => s + t.pence, 0)), approx: true });
+  const kl = vault.data.plans.reduce((s, pl) => s + planStatus(pl, today).left, 0);
+  if (kl > 0) items.push({ name: "Klarna", pence: kl });
+  const ln = loanNow(loanFigures(), txs, today);
+  if (ln) items.push({ name: "Education loan", pence: ln.pence, note: inr(ln.inr), approx: true });
+  return items;
+}
+
 function renderHome() {
   const { txs, withData, today, avg, recurring } = core();
-  renderNudges(txs, withData, today);
+  renderSetup(txs);
+
+  // 1. Money in your accounts
+  const accts = moneyAccounts(txs);
+  const known = accts.filter((a) => a.now);
+  const total = known.reduce((s, a) => s + a.now.pence, 0);
+  countUp($("money-total"), total);
+  $("money-total").classList.toggle("neg", total < 0);
+  const missing = accts.filter((a) => !a.now).map((a) => a.name);
+  $("money-note").textContent = missing.length ? `${known.length ? known.map((a) => a.name).join(" + ") + ". " : ""}Add your ${missing.join(" and ")} balance to see the full total.` : "Monzo + Lloyds. Tap to see each.";
+  $("money-list").replaceChildren(...accts.map((a) => {
+    const li = el("li");
+    li.append(el("span", "", a.name + (a.now ? ` · as of ${shortDate(a.now.moved ? (txs.find((t) => t.accountId === a.id)?.date || a.now.asOf) : a.now.asOf)}` : "")), el("span", "", a.now ? gbp(a.now.pence) : "not set"));
+    return li;
+  }), (() => { const li = el("li"); const b = el("button", "link", "Change balances"); b.type = "button"; b.addEventListener("click", (e) => { e.stopPropagation(); renderSetup(txs, true); }); li.append(b); return li; })());
+
+  // 2. You owe
+  const owe = oweItems(txs);
+  const oweTotal = owe.reduce((s, x) => s + x.pence, 0);
+  countUp($("owe-total"), oweTotal, gbp0);
+  const cardsOnly = owe.filter((x) => x.name !== "Education loan").reduce((s, x) => s + x.pence, 0);
+  $("owe-note").textContent = owe.length ? `Cards and Klarna ${gbp0(cardsOnly)} · loan ${gbp0(oweTotal - cardsOnly)}. Tap to see each.` : "Nothing found yet.";
+  $("owe-list").replaceChildren(...owe.map((x) => {
+    const li = el("li"); li.append(el("span", "", x.name + (x.note ? ` (${x.note})` : "")), el("span", "", (x.approx ? "≈ " : "") + gbp(x.pence))); return li;
+  }));
+
+  // 3. Your savings
+  const wPot = weddingPot(), ePot = emergencyPot();
+  countUp($("save-total"), wPot + ePot, gbp0);
+  const plan = txs.length ? buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: null, todayIso: today }) : null;
+  const saveRow = (label, have, goal, color) => {
+    const d = el("div", "save-row");
+    const top = el("div", "group-top");
+    top.append(el("span", "group-name", label), el("span", "group-val", goal ? `${gbp0(have)} of ${gbp0(goal)}` : gbp0(have)));
+    const bar = el("div", "progress"); bar.append(el("span")); bar.firstElementChild.style.background = color;
+    d.append(top, bar);
+    fillBar(bar, goal ? (have / goal) * 100 : 0);
+    return d;
+  };
+  $("save-list").replaceChildren(
+    saveRow("💍 Wedding pot", wPot, vault.data.goal.target, "linear-gradient(90deg,#c48bff,#8b7cff)"),
+    saveRow("🛟 Emergency fund", ePot, plan?.emergency3 || 0, "linear-gradient(90deg,#3fd0c9,#338ced)"),
+  );
+
+  // 4. Safe to spend this week
   if (!txs.length) {
-    $("hero-eyebrow").textContent = "Welcome";
-    $("hero-big").textContent = "Add a statement";
-    $("hero-big").dataset.v = 0;
-    $("hero-sub").textContent = "Tap ＋ at the top to add your Monzo or Lloyds statement.";
+    $("hero-big").textContent = "—"; $("hero-big").dataset.v = 0;
+    $("hero-sub").textContent = "Tap ＋ at the top to add a statement.";
     $("hero-foot").textContent = "";
     fillBar($("hero-bar"), 0);
-    for (const id of ["card-left", "card-week", "card-bills"]) $(id).hidden = true;
-    $("rings").replaceChildren();
+    $("card-bills").hidden = true;
+    renderNudges(txs, withData, today);
     stagger($("tab-home"));
     return;
   }
-  for (const id of ["card-left", "card-week", "card-bills"]) $(id).hidden = false;
+  $("card-bills").hidden = false;
   const p = payPeriods(txs, today)[0];
-  const shares = groupShares(txs, avg.months, withData);
-  const wb = weeklyBudget({ txs, withData, period: p, todayIso: today, recurring, plans: vault.data.plans, avgIncome: Math.round(avg.income), avgShares: shares });
-
-  // The big number: what's left to spend this week.
+  const wb = weeklyBudget({ txs, withData, period: p, todayIso: today, recurring, plans: vault.data.plans, avgIncome: Math.round(avg.income), avgShares: groupShares(txs, avg.months, withData) });
   const over = wb.leftThisWeek < 0;
-  $("hero-eyebrow").textContent = over ? "Over this week's budget" : "Left to spend this week";
-  countUp($("hero-big"), Math.abs(wb.leftThisWeek), gbp0);
+  countUp($("hero-big"), wb.leftThisWeek);
   $("hero-big").classList.toggle("neg", over);
-  $("hero-sub").textContent = `of ${gbp0(wb.budget)} · ${shortDate(wb.week.from)} – ${shortDate(wb.week.to)}`;
+  $("hero-sub").textContent = over ? `You're over this week's ${gbp0(wb.budget)}.` : `left of ${gbp0(wb.budget)} this week (Sun–Sat)`;
   $("hero-bar").classList.toggle("over", over);
   fillBar($("hero-bar"), wb.budget ? (wb.spentThisWeek / wb.budget) * 100 : 100);
   const stale = daysBetween(txs[0].date, today);
   $("hero-foot").textContent = [
-    wb.cut > 0 ? `£${Math.round(wb.cut / 100)} less a week to cover earlier overspending.` : "",
-    stale > 3 ? `Up to ${shortDate(txs[0].date)}, your latest statement.` : "",
+    `Rent, loan and bills are already taken off.` + (wb.daysToPayday != null ? ` Payday in ${wb.daysToPayday} days.` : ""),
+    stale > 3 ? `Your newest statement goes up to ${shortDate(txs[0].date)}.` : "",
   ].filter(Boolean).join(" ");
-
-  // Card 1: left until payday (bills already taken off).
-  countUp($("left-num"), wb.left);
-  $("left-num").classList.toggle("neg", wb.left < 0);
-  $("left-note").textContent = `Bills already taken off (${gbp0(wb.fixedSoFar + wb.fixedToCome)})` + (wb.daysToPayday != null ? ` · payday in ${wb.daysToPayday} day${wb.daysToPayday === 1 ? "" : "s"}` : "");
-
-  // Card 2: this week by group. Tap to see the items.
-  $("week-range").textContent = `${shortDate(wb.week.from)} – ${shortDate(wb.week.to)}`;
   $("week-groups").replaceChildren(...wb.split.filter((g) => g.budget > 0 || g.spent > 0).map((g) => groupRow(g.group, g.spent, g.budget, `${gbp0(g.spent)} of ${gbp0(g.budget)}`,
-    () => openTx({ group: g.group, from: wb.week.from, to: wb.week.to, title: `${g.group} this week` }))));
+    (e) => { e.stopPropagation(); openTx({ group: g.group, from: wb.week.from, to: wb.week.to, title: `${g.group} this week` }); })));
 
-  // Card 3: coming up before payday (bills + next card payments).
+  renderNudges(txs, withData, today);
+
+  // Coming up before payday.
   const due = dueDates(txs, vault.data.balances, today, vault.data.plans).filter((d) => d.source !== "plan");
   const items = [
     ...wb.toCome.map((x) => ({ name: x.name, date: x.date, pence: x.pence })),
-    ...due.map((d) => ({ name: `${accountName(d.account)} payment`, date: d.date, pence: d.full ?? d.amount, card: true })),
+    ...due.map((d) => ({ name: `${accountName(d.account)} payment`, date: d.date, pence: d.full ?? d.amount })),
   ].sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 5);
   $("bills-total").textContent = items.length ? gbp0(items.reduce((s, x) => s + (x.pence || 0), 0)) : "";
   $("bills-list").replaceChildren(...(items.length ? items.map((x) => {
@@ -250,22 +307,52 @@ function renderHome() {
     li.append(el("span", "", `${x.name} · ${n <= 0 ? "today" : n === 1 ? "tomorrow" : dayName(x.date)}`), el("span", "", x.pence ? gbp(x.pence) : ""));
     return li;
   }) : [el("li", "muted small", "Nothing due before payday.")]));
-
-  // Goals as rings.
-  const { g, st, progress } = goalNumbers(withData);
-  const plan = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: null, todayIso: today, plans: vault.data.plans });
-  const em = emergencyNumbers(plan, txs);
-  const sum = rangeSummary(txs, p.start, p.end, withData);
-  const kept = sum.income - sum.spent;
-  const target20 = Math.round((sum.income || avg.income) * 0.2);
-  $("rings").replaceChildren(
-    ring(g.target ? (progress / g.target) * 100 : 0, "💍 " + (g.name.replace(/ fund$/i, "") || "Goal"), `${gbp0(Math.min(progress, g.target))} of ${gbp0(g.target)}`, "#c48bff"),
-    ring(plan.emergency3 ? (em.have / plan.emergency3) * 100 : 0, "🛟 Safety net", `${gbp0(em.have)} of ${gbp0(plan.emergency3)}`, "#3fd0c9"),
-    ring(target20 ? (Math.max(0, kept) / target20) * 100 : 0, "🌱 Saved", `${gbp0(Math.max(0, kept))} of ${gbp0(target20)}`, "#ffb547"),
-  );
-  for (const r of $("rings").children) { r.classList.add("tap"); r.addEventListener("click", () => switchTab("settings", { open: "goals" })); }
   stagger($("tab-home"));
 }
+
+// Tap a block to open or close its details.
+for (const [blk, detail] of [["blk-money", "money-list"], ["blk-owe", "owe-list"], ["blk-week", "week-detail"]]) {
+  $(blk).addEventListener("click", () => { const d = $(detail); d.hidden = !d.hidden; $(blk).classList.toggle("open", !d.hidden); });
+}
+$("blk-save").addEventListener("click", () => switchTab("settings", { open: "goals" }));
+
+// One-time: balances the statements can't give.
+function renderSetup(txs, force = false) {
+  const accts = moneyAccounts(txs);
+  const fields = [];
+  for (const a of accts) if (force || (!a.now && a.has)) fields.push([`bal-${a.id}`, `${a.name} balance now (£)`, a.now ? a.now.pence : null]);
+  if (force || !vault.data.savings.wedding) fields.push(["sav-wedding", "Wedding pot now (£)", vault.data.savings.wedding ? weddingPot() : null]);
+  if (force || !vault.data.savings.emergency) fields.push(["sav-emergency", "Emergency savings now (£)", vault.data.savings.emergency ? emergencyPot() : null]);
+  const skippedRecently = vault.data.settings.setupSkipped && daysBetween(vault.data.settings.setupSkipped, todayIso()) < 7;
+  const show = txs.length > 0 && fields.length > 0 && (force || !skippedRecently);
+  $("setup-balances").hidden = !show;
+  if (!show) return;
+  $("setup-fields").replaceChildren(...fields.map(([id, label, v]) => {
+    const l = el("label", "", label);
+    const i = el("input"); i.type = "number"; i.step = "0.01"; i.inputMode = "decimal"; i.id = id; i.placeholder = "0";
+    if (v != null) i.value = (v / 100).toFixed(2);
+    l.append(i); return l;
+  }));
+  if (force) $("setup-balances").scrollIntoView({ behavior: "smooth" });
+}
+$("setup-save").addEventListener("click", async () => {
+  const today = todayIso();
+  const val = (id) => { const i = $(id); if (!i || i.value === "") return null; const n = Number(i.value); return Number.isFinite(n) ? Math.round(n * 100) : null; };
+  for (const id of ["monzo", "lloyds"]) { const v = val(`bal-${id}`); if (v !== null) vault.data.balances[id] = { pence: v, asOf: today }; }
+  const w = val("sav-wedding"), e = val("sav-emergency");
+  if (w !== null) vault.data.savings.wedding = { pence: Math.max(0, w), asOf: today };
+  else if (!vault.data.savings.wedding && $("sav-wedding")) vault.data.savings.wedding = { pence: 0, asOf: today };
+  if (e !== null) vault.data.savings.emergency = { pence: Math.max(0, e), asOf: today };
+  else if (!vault.data.savings.emergency && $("sav-emergency")) vault.data.savings.emergency = { pence: 0, asOf: today };
+  await vault.save();
+  $("setup-balances").hidden = true;
+  renderHome();
+});
+$("setup-skip").addEventListener("click", async () => {
+  vault.data.settings.setupSkipped = todayIso();
+  await vault.save();
+  $("setup-balances").hidden = true;
+});
 
 function groupRow(group, value, of, right, onClick, extra) {
   const li = el("li", "group-row tap");
@@ -468,7 +555,7 @@ let skippedSteps = new Set();
 
 function buildSteps({ txs, withData, avg, recurring, today }) {
   const { st, paid } = goalNumbers(withData);
-  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: vault.data.goal, goalPaid: paid, todayIso: today, plans: vault.data.plans });
+  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: goalNow(), goalPaid: paid, todayIso: today, plans: vault.data.plans });
   const wedding = st && !st.done ? Math.round(st.perMonthNeeded / 500) * 500 : 0;
   const em = emergencyNumbers(p, txs);
   const flags = subscriptionFlags(recurring, txs, vault.data.subsKept).filter((f) => !f.kept);
@@ -573,7 +660,7 @@ function renderDetails() {
   $("goal-name").value = g.name;
   $("goal-target").value = g.target / 100;
   $("goal-date").value = g.date;
-  $("goal-saved").value = (g.saved || 0) / 100;
+  $("goal-saved").value = (weddingPot() / 100).toFixed(2);
   const pot = txs.filter((t) => t.kind === "transfer" && /wedding/i.test(t.description)).reduce((s, t) => s - t.pence, 0);
   $("goal-pot-hint").textContent = pot > 0 ? `Your statements show ${gbp(pot)} moved into a wedding pot.` : "";
   const body = $("goal-body");
@@ -587,7 +674,7 @@ function renderDetails() {
   const amt = el("div", "hero-amount");
   amt.append(gbp0(Math.min(progress, g.target)) + " ", el("span", "hero-of", `of ${gbp0(g.target)} by ${fmtDate(g.date)}`));
   const meter = el("div", "meter big"); meter.append(el("span")); fillBar(meter, g.target ? (progress / g.target) * 100 : 0);
-  body.append(amt, meter, el("div", "small muted", `${gbp0(paid)} paid + ${gbp0(g.saved || 0)} put aside.`));
+  body.append(amt, meter, el("div", "small muted", `${gbp0(paid)} paid + ${gbp0(weddingPot())} in the wedding pot.`));
   if (st && !st.done) body.append(el("div", "status " + (st.onTrack ? "good" : "bad"), st.onTrack ? `✓ On track: ${gbp0(st.perMonthNeeded)} a month.` : `Short ${gbp0(st.gap)} a month.`));
   renderLoan(txs, withData, avg);
   renderOwe(txs);
@@ -613,16 +700,13 @@ function renderAdvice() { rerender(); }
 // Emergency savings: what you told the app, plus money moved into savings
 // pots (not the wedding pot) in your statements.
 function emergencyNumbers(p, txs) {
-  const pots = txs.filter((t) => t.kind === "transfer" && /\bpot\b|savings/i.test(t.description) && !/wedding/i.test(t.description))
-    .reduce((s2, t) => s2 - t.pence, 0);
-  const have = Math.max(0, (vault.data.emergency.saved || 0) + Math.max(0, pots));
-  return { have, pots: Math.max(0, pots) };
+  return { have: emergencyPot(), pots: 0 };
 }
 
 function renderEmergency(txs, withData, avg, recurring) {
   const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: null, todayIso: todayIso() });
   const em = emergencyNumbers(p, txs);
-  $("emerg-saved").value = (vault.data.emergency.saved || 0) / 100;
+  $("emerg-saved").value = (emergencyPot() / 100).toFixed(2);
   const body = $("emerg-body");
   body.replaceChildren();
   const amt = el("div", "hero-amount");
@@ -633,7 +717,7 @@ function renderEmergency(txs, withData, avg, recurring) {
   body.append(el("div", "small", "Your next goal after the wedding. Starts filling from March."));
 }
 $("emerg-save").addEventListener("click", async () => {
-  vault.data.emergency.saved = Math.max(0, Math.round(Number($("emerg-saved").value) * 100) || 0);
+  vault.data.savings.emergency = { pence: Math.max(0, Math.round(Number($("emerg-saved").value) * 100) || 0), asOf: todayIso() };
   await vault.save();
   $("emerg-edit").open = false;
   renderAdvice();
@@ -794,7 +878,7 @@ $("goal-save").addEventListener("click", async () => {
   g.name = $("goal-name").value.trim() || "Savings goal";
   g.target = Math.max(0, Math.round(Number($("goal-target").value) * 100));
   if ($("goal-date").value) g.date = $("goal-date").value;
-  g.saved = Math.max(0, Math.round(Number($("goal-saved").value) * 100));
+  vault.data.savings.wedding = { pence: Math.max(0, Math.round(Number($("goal-saved").value) * 100) || 0), asOf: todayIso() };
   await vault.save();
   $("goal-edit").open = false;
   renderAdvice();

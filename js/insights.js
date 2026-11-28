@@ -681,3 +681,24 @@ export function groupShares(txs, months, withData) {
   if (sum <= 0) return null;
   return Object.fromEntries(Object.entries(tot).map(([g, v]) => [g, v / sum]));
 }
+
+// ---- money now ---------------------------------------------------------------
+/**
+ * Balance now: the last known balance (from a statement or typed in once),
+ * plus everything in that account dated after it.
+ */
+export function balanceNow(accountId, txs, anchor) {
+  if (!anchor || typeof anchor.pence !== "number") return null;
+  const after = txs.filter((t) => t.accountId === accountId && t.date > anchor.asOf).reduce((s, t) => s + t.pence, 0);
+  return { pence: anchor.pence + after, asOf: anchor.asOf, moved: after !== 0 };
+}
+
+const POT_RE = /\bpot\b|savings/i;
+/** A savings pot: typed in once, then money moved in/out of pots after that date. */
+export function potNow(anchor, txs, wedding) {
+  const base = anchor?.pence || 0;
+  const since = anchor?.asOf || "0000-00-00";
+  const moves = txs.filter((t) => t.kind === "transfer" && t.accountId === "monzo" && POT_RE.test(t.description) && t.date > since
+    && (wedding ? /wedding/i.test(t.description) : !/wedding/i.test(t.description)));
+  return Math.max(0, base - moves.reduce((s, t) => s + t.pence, 0));
+}

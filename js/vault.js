@@ -35,6 +35,7 @@ function freshData() {
     subsKept: {},
     plans: [],
     plansDismissed: {},
+    savings: { wedding: null, emergency: null },
   };
 }
 
@@ -59,6 +60,13 @@ function migrate(data) {
   data.emergency ??= { saved: 0 };
   data.subsKept ??= {};
   data.plans ??= [];
+  if (!data.savings) {
+    const today = new Date().toISOString().slice(0, 10);
+    data.savings = {
+      wedding: data.goal?.saved ? { pence: data.goal.saved, asOf: today } : null,
+      emergency: data.emergency?.saved ? { pence: data.emergency.saved, asOf: today } : null,
+    };
+  }
   data.plansDismissed ??= {};
   data.settings.funWeekly ??= null;
   data.schemaVersion = SCHEMA_VERSION;
