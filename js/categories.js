@@ -29,9 +29,9 @@ const RULES = [
   ["Coffee & snacks", /costa|starbucks|pret|caffe nero|greggs|coffee|cafe\b|bakery|black sheep/i],
   ["Groceries", /tesco|sainsbury|asda|morrisons|waitrose|aldi|lidl|co-?op|iceland|m&s food|marks.*spencer.*food|ocado|farmfoods|spar\b|whole ?foods|grocer/i],
   ["Subscriptions", /netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|icloud|youtube premium|audible|now ?tv|chatgpt|openai|patreon|xbox|playstation|deezer|paramount|britbox/i],
-  ["Phone & internet", /\bee\b|vodafone|\bo2\b|three\.co|giffgaff|virgin media|\bbt\b|sky\b|talktalk|plusnet|hyperoptic|lebara|smarty|id mobile|voxi/i],
+  ["Phone & internet", /phone loan|phone plan|handset|mobile finance|\bee\b|vodafone|\bo2\b|three\.co|giffgaff|virgin media|\bbt\b|sky\b|talktalk|plusnet|hyperoptic|lebara|smarty|id mobile|voxi/i],
   ["Bills & utilities", /british gas|octopus|edf|e\.on|eon next|ovo|scottish power|thames water|\bwater\b|council tax|tv licen|insurance|aviva|admiral|direct line/i],
-  ["Rent & housing", /\brent\b|letting|estate agent|mortgage|landlord|openrent/i],
+  ["Rent & housing", /zedia|bric living|\brent\b|letting|estate agent|mortgage|landlord|openrent/i],
   ["Transport", /\btfl\b|transport for london|trainline|lner|gwr|avanti|national rail|uber(?! ?eats)|bolt\b|addison lee|\bbus\b|citymapper|lime\b|santander cycles|parking|ringgo|paybyphone/i],
   ["Car & fuel", /\bshell\b|\bbp\b|esso|texaco|petrol|fuel|halfords|kwik fit|dvla|\bmot\b/i],
   ["Travel & holidays", /airbnb|booking\.com|hotel|easyjet|ryanair|british airways|jet2|wizz|expedia|hostel|premier inn|travelodge/i],
@@ -53,6 +53,15 @@ const BANK_CATEGORY_MAP = {
   "general": "Other", expenses: "Other", family: "Other", finances: "Fees & interest",
 };
 
+// Money sent to India: about £400 is the education loan, about £500 the wedding
+// (what you told me). Anything else is left for you to sort.
+export function remittanceCategory(t) {
+  const amt = -t.pence;
+  if (amt >= 36000 && amt <= 44000) return "Education loan";
+  if (amt >= 45000 && amt <= 55000) return "Wedding";
+  return "Sent to India";
+}
+
 /** A stable "merchant" key: the description without numbers, refs and noise. */
 export function merchantKey(description) {
   return String(description).toLowerCase()
@@ -73,6 +82,7 @@ export function categorise(t, userRules = {}) {
   if (t.categoryByUser) return t.categoryByUser;
   const key = merchantKey(t.description);
   if (key && userRules[key]) return userRules[key];
+  if (REMITTANCE.test(t.description)) return remittanceCategory(t);
   for (const [cat, re] of RULES) if (re.test(t.description)) return cat;
   const mapped = BANK_CATEGORY_MAP[String(t.bankCategory || "").toLowerCase()];
   if (mapped) return mapped;

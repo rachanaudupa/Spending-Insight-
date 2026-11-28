@@ -149,3 +149,11 @@ test("wedding payments count towards the goal and not against leftover", async (
   assert.ok(r.months > 60 && r.months < 80, String(r.months));
   assert.equal(loanPayoff(1000000, 12, 5000), null, "payment below interest");
 });
+
+test("rent and India transfers are sorted from what Rachana told us", () => {
+  assert.equal(categorise({ description: "ZEDIA BRIC LIVING", pence: -57000 }), "Rent & housing");
+  assert.equal(categorise({ description: "Remitly", pence: -40000 }), "Education loan");
+  assert.equal(categorise({ description: "WISE PAYMENTS LTD", pence: -50199 }), "Wedding");
+  assert.equal(categorise({ description: "Remitly", pence: -120000 }), "Sent to India");
+  assert.equal(categorise({ description: "Remitly", pence: -40000, categoryByUser: "Wedding" }), "Wedding");
+});

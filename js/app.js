@@ -8,7 +8,7 @@ import { classifyAll, countsAsSpending } from "./transfers.js";
 import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categories.js";
 import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
-  weddingPaid, loanPayoff, buckets, topMerchants, buildPlan,
+  weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -183,6 +183,7 @@ function renderHome() {
     return li;
   }) : [el("li", "muted small", "Nothing spent this month yet.")]));
 
+  renderUnknown(txs, withData, month, sum);
   renderHomeBudgets(sum, month);
   renderTrend(txs, withData, months);
 
@@ -197,6 +198,30 @@ function renderHome() {
   const n = txs.length;
   $("tx-count").textContent = `${n} transaction${n === 1 ? "" : "s"} stored.`;
 }
+
+function renderUnknown(txs, withData, month, sum) {
+  const unknown = (sum.byCat.Other || 0) + (sum.byCat["Sent to India"] || 0);
+  $("home-unknown-card").hidden = unknown <= 0;
+  if (unknown <= 0) return;
+  $("home-unknown-total").replaceChildren(gbp0(unknown) + " ", el("small", "", sum.spent ? `${Math.round((unknown / sum.spent) * 100)}% of this month's spending` : ""));
+  const groups = new Map();
+  for (const t of txs) {
+    if (t.date.slice(0, 7) !== month || !["Other", "Sent to India"].includes(t.category)) continue;
+    const v = spendValue(t, withData);
+    if (v <= 0) continue;
+    const g = groups.get(t.description) || { name: t.description, total: 0, n: 0 };
+    g.total += v; g.n++; groups.set(t.description, g);
+  }
+  $("home-unknown").replaceChildren(...[...groups.values()].sort((a, b) => b.total - a.total).slice(0, 5).map((g) => {
+    const li = el("li"); li.append(el("span", "", g.name), el("span", "", gbp0(g.total) + (g.n > 1 ? ` · ${g.n}×` : ""))); return li;
+  }));
+}
+$("home-unknown-sort").addEventListener("click", () => {
+  switchTab("tx");
+  const cs = $("tx-category");
+  cs.value = [...cs.options].some((o) => o.value === "Other") ? "Other" : "Sent to India";
+  renderTxList();
+});
 
 function renderTrend(txs, withData, months) {
   const box = $("home-trend");
