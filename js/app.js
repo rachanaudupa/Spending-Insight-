@@ -196,8 +196,15 @@ const weddingPot = () => potNow(vault.data.savings.wedding, vault.data.transacti
 const emergencyPot = () => potNow(vault.data.savings.emergency, vault.data.transactions, false);
 const goalNow = () => ({ ...vault.data.goal, saved: weddingPot() });
 
+// Balances without typing: from the statement when it shows one, otherwise
+// worked out by adding up every payment in your history (an estimate).
 function moneyAccounts(txs) {
-  return ["monzo", "lloyds"].map((id) => ({ id, name: accountName(id), now: balanceNow(id, txs, vault.data.balances[id]), has: txs.some((t) => t.accountId === id) }));
+  return ["monzo", "lloyds"].map((id) => {
+    const mine = txs.filter((t) => t.accountId === id);
+    let now = balanceNow(id, txs, vault.data.balances[id]);
+    if (!now && mine.length) now = { pence: Math.max(0, mine.reduce((s, t) => s + t.pence, 0)), asOf: mine[0].date, estimated: true };
+    return { id, name: accountName(id), now, has: mine.length > 0 };
+  });
 }
 
 function oweItems(txs) {
@@ -219,8 +226,6 @@ function oweItems(txs) {
 
 function renderHome() {
   const { txs, withData, today, avg, recurring } = core();
-  renderSetup(txs);
-
   // 1. Money in your accounts
   const accts = moneyAccounts(txs);
   const known = accts.filter((a) => a.now);
@@ -228,12 +233,15 @@ function renderHome() {
   countUp($("money-total"), total);
   $("money-total").classList.toggle("neg", total < 0);
   const missing = accts.filter((a) => !a.now).map((a) => a.name);
-  $("money-note").textContent = missing.length ? `${known.length ? known.map((a) => a.name).join(" + ") + ". " : ""}Add your ${missing.join(" and ")} balance to see the full total.` : "Monzo + Lloyds. Tap to see each.";
+  const est = known.some((a) => a.now.estimated);
+  $("money-note").textContent = !known.length ? "Add a Monzo or Lloyds statement to see this."
+    : `${known.map((a) => a.name).join(" + ")}${est ? " · Monzo worked out from your history (estimate)" : ""}. Tap to see each.`;
   $("money-list").replaceChildren(...accts.map((a) => {
     const li = el("li");
-    li.append(el("span", "", a.name + (a.now ? ` · as of ${shortDate(a.now.moved ? (txs.find((t) => t.accountId === a.id)?.date || a.now.asOf) : a.now.asOf)}` : "")), el("span", "", a.now ? gbp(a.now.pence) : "not set"));
+    const latest = txs.find((t) => t.accountId === a.id)?.date;
+    li.append(el("span", "", a.name + (a.now ? ` · ${a.now.estimated ? "estimate, " : ""}to ${shortDate(latest || a.now.asOf)}` : "")), el("span", "", a.now ? (a.now.estimated ? "≈ " : "") + gbp(a.now.pence) : "no statement yet"));
     return li;
-  }), (() => { const li = el("li"); const b = el("button", "link", "Change balances"); b.type = "button"; b.addEventListener("click", (e) => { e.stopPropagation(); renderSetup(txs, true); }); li.append(b); return li; })());
+  }));
 
   // 2. You owe
   const owe = oweItems(txs);
@@ -246,7 +254,8 @@ function renderHome() {
   }));
 
   // 3. Your savings
-  const wPot = weddingPot(), ePot = emergencyPot();
+  const wPaid = weddingPaid(txs, withData);
+  const wPot = weddingPot() + wPaid, ePot = emergencyPot();
   countUp($("save-total"), wPot + ePot, gbp0);
   const plan = txs.length ? buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: null, todayIso: today }) : null;
   const saveRow = (label, have, goal, color) => {
@@ -259,7 +268,7 @@ function renderHome() {
     return d;
   };
   $("save-list").replaceChildren(
-    saveRow("💍 Wedding pot", wPot, vault.data.goal.target, "linear-gradient(90deg,#c48bff,#8b7cff)"),
+    saveRow("💍 Wedding (pot + already paid)", wPot, vault.data.goal.target, "linear-gradient(90deg,#c48bff,#8b7cff)"),
     saveRow("🛟 Emergency fund", ePot, plan?.emergency3 || 0, "linear-gradient(90deg,#3fd0c9,#338ced)"),
   );
 
@@ -315,44 +324,6 @@ for (const [blk, detail] of [["blk-money", "money-list"], ["blk-owe", "owe-list"
   $(blk).addEventListener("click", () => { const d = $(detail); d.hidden = !d.hidden; $(blk).classList.toggle("open", !d.hidden); });
 }
 $("blk-save").addEventListener("click", () => switchTab("settings", { open: "goals" }));
-
-// One-time: balances the statements can't give.
-function renderSetup(txs, force = false) {
-  const accts = moneyAccounts(txs);
-  const fields = [];
-  for (const a of accts) if (force || (!a.now && a.has)) fields.push([`bal-${a.id}`, `${a.name} balance now (£)`, a.now ? a.now.pence : null]);
-  if (force || !vault.data.savings.wedding) fields.push(["sav-wedding", "Wedding pot now (£)", vault.data.savings.wedding ? weddingPot() : null]);
-  if (force || !vault.data.savings.emergency) fields.push(["sav-emergency", "Emergency savings now (£)", vault.data.savings.emergency ? emergencyPot() : null]);
-  const skippedRecently = vault.data.settings.setupSkipped && daysBetween(vault.data.settings.setupSkipped, todayIso()) < 7;
-  const show = txs.length > 0 && fields.length > 0 && (force || !skippedRecently);
-  $("setup-balances").hidden = !show;
-  if (!show) return;
-  $("setup-fields").replaceChildren(...fields.map(([id, label, v]) => {
-    const l = el("label", "", label);
-    const i = el("input"); i.type = "number"; i.step = "0.01"; i.inputMode = "decimal"; i.id = id; i.placeholder = "0";
-    if (v != null) i.value = (v / 100).toFixed(2);
-    l.append(i); return l;
-  }));
-  if (force) $("setup-balances").scrollIntoView({ behavior: "smooth" });
-}
-$("setup-save").addEventListener("click", async () => {
-  const today = todayIso();
-  const val = (id) => { const i = $(id); if (!i || i.value === "") return null; const n = Number(i.value); return Number.isFinite(n) ? Math.round(n * 100) : null; };
-  for (const id of ["monzo", "lloyds"]) { const v = val(`bal-${id}`); if (v !== null) vault.data.balances[id] = { pence: v, asOf: today }; }
-  const w = val("sav-wedding"), e = val("sav-emergency");
-  if (w !== null) vault.data.savings.wedding = { pence: Math.max(0, w), asOf: today };
-  else if (!vault.data.savings.wedding && $("sav-wedding")) vault.data.savings.wedding = { pence: 0, asOf: today };
-  if (e !== null) vault.data.savings.emergency = { pence: Math.max(0, e), asOf: today };
-  else if (!vault.data.savings.emergency && $("sav-emergency")) vault.data.savings.emergency = { pence: 0, asOf: today };
-  await vault.save();
-  $("setup-balances").hidden = true;
-  renderHome();
-});
-$("setup-skip").addEventListener("click", async () => {
-  vault.data.settings.setupSkipped = todayIso();
-  await vault.save();
-  $("setup-balances").hidden = true;
-});
 
 function groupRow(group, value, of, right, onClick, extra) {
   const li = el("li", "group-row tap");
