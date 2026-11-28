@@ -191,6 +191,7 @@ def main():
         page.click("[data-tab=months]")
         check("months: 5 categories compared", page.locator("#mo-groups .group-row").count() == 5)
         check("months: flow from pay into categories", page.locator("#flow path").count() >= 2)
+        check("months: where kept shown right in the tab", "Stayed in Lloyds" in page.locator("#mo-kept-body").inner_text())
         page.click("#mo-kept-box")
         expect(page.locator("#info")).to_be_visible()
         page.wait_for_timeout(400)

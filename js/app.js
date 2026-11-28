@@ -603,10 +603,11 @@ function showSavingsSheet() {
   openInfo("Where your savings are", nodes);
 }
 
-function showKeptSheet(p) {
+function showKeptSheet(p) { openInfo("Where you kept it", keptNodes(p)); }
+function keptNodes(p) {
   const { txs, withData } = core();
   const w = whereKept(txs, p.start, p.end, withData);
-  const nodes = [el("p", "muted small", `You kept ${gbp(w.kept)} (pay in minus spending) between ${shortDate(p.start)} and ${shortDate(p.end)}. Here's where it is:`)];
+  const nodes = [el("p", "muted small", `${gbp(w.kept)} kept (pay in minus spending), ${shortDate(p.start)} – ${shortDate(p.end)}. It's here:`)];
   for (const a of w.accounts) {
     nodes.push(infoSection(a.id === "lloyds" ? "🏦" : "💳", `Stayed in ${accountName(a.id)}`, a.net,
       a.net >= 0 ? `${accountName(a.id)} went up by this much over the period.` : `${accountName(a.id)} went down by this much (money moved out, for example to your other account).`));
@@ -614,7 +615,7 @@ function showKeptSheet(p) {
   if (w.pots.length) nodes.push(infoSection("🫙", "Moved into Monzo pots", w.potsNet, "Pot transfers in this period:", w.pots.map((t) => ({ ...t, pence: t.pence }))));
   if (Math.abs(w.other) >= 100) nodes.push(infoSection("🔁", "Card and Flex payments", w.other,
     "Money that paid off cards, Flex or Klarna for things already counted as spending, or that came in from outside your statements."));
-  openInfo("Where you kept it", nodes);
+  return nodes;
 }
 $("mo-kept-box").addEventListener("click", () => {
   const periods = payPeriods(vault.data.transactions, todayIso());
@@ -793,6 +794,8 @@ function renderMonths() {
   } else { $("mo-vs").textContent = "First month in your statements"; $("mo-vs").className = "hero-sub"; }
   $("mo-vs-label").textContent = pg ? "vs last month" : "";
   renderFlow($("flow"), flowOf(txs, p.start, p.end, withData));
+  $("mo-kept-title").textContent = `Where your ${signed0(sum.income - sum.spent)} is kept`;
+  $("mo-kept-body").replaceChildren(...keptNodes(p).slice(1));
   const max = Math.max(1, ...Object.values(g));
   $("mo-groups").replaceChildren(...GROUPS.map((name) => {
     const v = g[name];
