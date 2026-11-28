@@ -274,7 +274,7 @@ export function topMerchants(txs, months, withData, limit = 6) {
  * A step-by-step plan from your own numbers, in the order financially
  * disciplined people tend to follow. Amounts in pence (per month unless noted).
  */
-export function buildPlan({ txs, withData, avg, recurring, balances, loan, goal, goalPaid, todayIso }) {
+export function buildPlan({ txs, withData, avg, recurring, balances, loan, goal, goalPaid, todayIso, plans = [] }) {
   const income = Math.round(avg.income);
   const b = buckets(avg.byCat);
   const spent = Math.round(avg.spent);
@@ -300,7 +300,9 @@ export function buildPlan({ txs, withData, avg, recurring, balances, loan, goal,
   if (flexOwed > 0) debts.push({ name: "Monzo Flex", amount: flexOwed, why: "interest on longer plans; stop adding new ones" });
   const klarnaMonthly = avg.months.length
     ? txs.filter((t) => avg.months.includes(monthOf(t.date)) && t.repaysAccount === "klarna").reduce((s, t) => s - t.pence, 0) / avg.months.length : 0;
-  if (klarnaMonthly > 0) debts.push({ name: "Klarna", amount: null, monthly: Math.round(klarnaMonthly), why: "interest-free, but it's spending money you haven't earned yet" });
+  const klarnaLeft = plans.reduce((s, pl) => s + planStatus(pl, todayIso).left, 0);
+  if (klarnaLeft > 0) debts.push({ name: "Klarna", amount: klarnaLeft, why: "interest-free, but it's spending money you haven't earned yet" });
+  else if (klarnaMonthly > 0) debts.push({ name: "Klarna", amount: null, monthly: Math.round(klarnaMonthly), why: "interest-free, but it's spending money you haven't earned yet" });
   if (loan?.balanceInr) debts.push({ name: "Education loan", amount: loan.inrPerGbp ? Math.round((loan.balanceInr / loan.inrPerGbp) * 100) : null, inr: loan.balanceInr, why: "usually the cheapest debt: keep paying as agreed, overpay last" });
 
   // 4. Leaks: lifestyle spending that's well above a sensible share.
@@ -430,9 +432,14 @@ export function weekFun(txs, isoDay, withData) {
 }
 
 /** Next payment dates for credit accounts. */
-export function dueDates(txs, balances, todayIso) {
+export function dueDates(txs, balances, todayIso, plans = []) {
   const out = [];
+  for (const pl of plans) {
+    const st = planStatus(pl, todayIso);
+    if (st.next) out.push({ account: pl.provider || "klarna", plan: pl.name, date: st.next.date, amount: st.next.pence, left: st.left, source: "plan" });
+  }
   for (const acct of ["capital-one", "monzo-flex", "klarna"]) {
+    if (acct === "klarna" && plans.length) continue;
     const bal = balances?.[acct];
     if (bal?.dueDate && bal.dueDate >= todayIso) {
       out.push({ account: acct, date: bal.dueDate, amount: bal.minPayment ?? null, full: bal.pence ?? null, source: "statement" });
@@ -490,4 +497,64 @@ export function addMonths(iso, n) {
   let d = iso;
   for (let i = 0; i < n; i++) d = addMonthSameDay(d);
   return d;
+}
+
+// ---- Klarna "Pay in 3" and other instalment plans --------------------------
+// Klarna gives no statement file, so plans are either confirmed from the
+// payments seen in your bank statements (one tap) or added by hand.
+
+/** Split a total into n instalments the way Klarna does (first one smallest). */
+export function makePlan({ name, total, count = 3, firstDate, provider = "klarna", everyDays = 30 }) {
+  const base = Math.floor(total / count);
+  const extra = total - base * count;
+  const instalments = [];
+  for (let i = 0; i < count; i++) {
+    instalments.push({ date: addDays(firstDate, i * everyDays), pence: base + (i >= count - extra ? 1 : 0) });
+  }
+  return { id: `plan-${firstDate}-${total}-${name}`.replace(/\s+/g, "-").toLowerCase(), provider, name, total, instalments };
+}
+
+/** Paid / left for a plan. An instalment counts as paid once its date has passed (autopay). */
+export function planStatus(plan, todayIso) {
+  const paid = plan.instalments.filter((i) => i.date < todayIso);
+  const left = plan.instalments.filter((i) => i.date >= todayIso);
+  return {
+    paid: paid.reduce((s, i) => s + i.pence, 0),
+    left: left.reduce((s, i) => s + i.pence, 0),
+    next: left[0] || null,
+    paidCount: paid.length,
+    done: !left.length,
+  };
+}
+
+const klarnaShop = (d) => d.replace(/klarna\*?|\bpay in 3\b|\bltd\b|[*#]/gi, " ").replace(/\s+/g, " ").trim() || "Klarna";
+
+/**
+ * Klarna payments in your bank statements that look like an unfinished
+ * Pay in 3: the same amount (to within 2p) once or twice, about a month apart.
+ */
+export function suggestPlans(txs, plans = [], dismissed = {}) {
+  const pays = txs.filter((t) => t.repaysAccount === "klarna" && t.pence < 0).sort((a, b) => (a.date < b.date ? -1 : 1));
+  if (!pays.length) return [];
+  const latest = txs.reduce((m, t) => (t.date > m ? t.date : m), "");
+  const known = (p) => plans.some((pl) => pl.instalments.some((i) => Math.abs(i.pence + p.pence) <= 2 && Math.abs(toDay(i.date) - toDay(p.date)) <= 5));
+  const groups = [];
+  for (const p of pays) {
+    if (known(p)) continue;
+    const g = groups.find((x) => Math.abs(x.amount + p.pence) <= 2 && toDay(p.date) - toDay(x.list.at(-1).date) >= 25 && toDay(p.date) - toDay(x.list.at(-1).date) <= 35);
+    if (g) g.list.push(p); else groups.push({ amount: -p.pence, list: [p] });
+  }
+  return groups
+    .filter((g) => g.list.length <= 2 && toDay(latest) - toDay(g.list.at(-1).date) <= 35)
+    .map((g) => {
+      const first = g.list[0];
+      const lastAmt = -g.list.at(-1).pence;
+      const total = g.list.reduce((s, p) => s - p.pence, 0) + lastAmt * (3 - g.list.length);
+      const plan = makePlan({ name: klarnaShop(first.description), total, count: 3, firstDate: first.date });
+      // Use the real amounts and dates for the payments already made.
+      g.list.forEach((p, i) => { plan.instalments[i] = { date: p.date, pence: -p.pence }; });
+      for (let i = g.list.length; i < 3; i++) plan.instalments[i] = { date: addDays(g.list.at(-1).date, 30 * (i - g.list.length + 1)), pence: lastAmt };
+      return { ...plan, seen: g.list.length };
+    })
+    .filter((s) => !dismissed[s.id]);
 }

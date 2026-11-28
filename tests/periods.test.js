@@ -68,3 +68,24 @@ test("loan balance goes down with payments after it was entered", () => {
   assert.equal(n.payments, 1);
   assert.equal(n.inr, 1_650_000 - 44_000);
 });
+
+test("Klarna Pay in 3: suggested from two bank payments, then shows what's left and when", async () => {
+  const { suggestPlans, planStatus, makePlan } = await import("../js/insights.js");
+  const txs = [
+    tx("2026-11-01", -20483, "repayment", "Other", { description: "KLARNA*EMIRATES", repaysAccount: "klarna" }),
+    tx("2026-10-01", -20482, "repayment", "Other", { description: "KLARNA*EMIRATES", repaysAccount: "klarna" }),
+    tx("2026-11-12", -500, "spend", "Groceries"),
+  ];
+  const [s] = suggestPlans(txs, []);
+  assert.equal(s.name, "EMIRATES");
+  assert.equal(s.total, 61448);
+  assert.equal(s.seen, 2);
+  assert.deepEqual(s.instalments.at(-1), { date: "2026-12-01", pence: 20483 });
+  const st = planStatus(s, "2026-11-28");
+  assert.equal(st.left, 20483);
+  assert.equal(suggestPlans(txs, [s]).length, 0);
+  const d = dueDates(txs, {}, "2026-11-28", [s]);
+  assert.deepEqual([d[0].plan, d[0].date, d[0].amount], ["EMIRATES", "2026-12-01", 20483]);
+  const m = makePlan({ name: "Emirates", total: 61448, firstDate: "2026-10-01" });
+  assert.deepEqual(m.instalments.map((i) => i.pence), [20482, 20483, 20483]);
+});

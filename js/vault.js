@@ -33,6 +33,8 @@ function freshData() {
     balances: {},
     emergency: { saved: 0 },
     subsKept: {},
+    plans: [],
+    plansDismissed: {},
   };
 }
 
@@ -56,6 +58,8 @@ function migrate(data) {
   data.loan.asOf ??= "2026-11-27"; // the ₹16.5 lakh figure was given then
   data.emergency ??= { saved: 0 };
   data.subsKept ??= {};
+  data.plans ??= [];
+  data.plansDismissed ??= {};
   data.settings.funWeekly ??= null;
   data.schemaVersion = SCHEMA_VERSION;
   return data;

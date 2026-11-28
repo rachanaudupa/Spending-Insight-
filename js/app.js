@@ -10,7 +10,7 @@ import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categ
 import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
-  payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths,
+  payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -258,14 +258,14 @@ function renderReminder(txs, today) {
 $("home-reminder-btn").addEventListener("click", () => switchTab("import"));
 
 function renderDue(txs, today) {
-  const due = dueDates(txs, vault.data.balances, today).filter((d) => daysBetween(today, d.date) <= 21);
+  const due = dueDates(txs, vault.data.balances, today, vault.data.plans).filter((d) => daysBetween(today, d.date) <= 21);
   $("home-due-card").hidden = !due.length;
   $("home-due").replaceChildren(...due.map((d) => {
     const n = daysBetween(today, d.date);
     const when = n <= 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`;
     const li = el("li");
     if (n <= 3) li.className = "urgent";
-    const left = el("span", "", `${accountName(d.account)} · ${dayName(d.date)} (${when})`);
+    const left = el("span", "", `${accountName(d.account)}${d.plan ? " · " + d.plan : ""} · ${dayName(d.date)} (${when})`);
     const amt = d.source === "statement"
       ? (d.full ? `${gbp(d.full)} in full` : d.amount ? `min ${gbp(d.amount)}` : "")
       : d.amount ? `≈ ${gbp(d.amount)}` : "";
@@ -533,7 +533,7 @@ function resetPlan(text) {
 
 function renderPlan(txs, withData, avg, recurring, st, paid) {
   const today = todayIso();
-  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: vault.data.goal, goalPaid: paid, todayIso: today });
+  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: vault.data.goal, goalPaid: paid, todayIso: today, plans: vault.data.plans });
   const label = avg.months.map((m) => monthName(m, { month: "short" })).reverse().join(", ");
   $("plan-rate").textContent = p.income > 0 ? pct(p.savingsRate) : "—";
   $("plan-rate").classList.toggle("neg", p.kept < 0);
@@ -591,7 +591,7 @@ function renderPlan(txs, withData, avg, recurring, st, paid) {
   }
 
   // 3. Cards: never late, cheapest to clear first
-  const due = dueDates(txs, vault.data.balances, today);
+  const due = dueDates(txs, vault.data.balances, today, vault.data.plans);
   if (p.debts.length) {
     const hasCard = p.debts.some((d) => d.name !== "Education loan");
     step("Pay cards on time, clear the costly ones", hasCard ? "bad" : "good", hasCard ? "Do next" : "Only the loan",
@@ -604,7 +604,7 @@ function renderPlan(txs, withData, avg, recurring, st, paid) {
       ],
       [
         ...p.debts.map((d, i) => [`${i + 1}. ${d.name}`, d.amount ? gbp0(d.amount) : d.monthly ? `${gbp0(d.monthly)}/mo` : d.inr ? inr(d.inr) : "—"]),
-        ...due.map((d) => [`⏰ ${accountName(d.account)} due`, `${dayName(d.date)}${d.amount ? " · " + gbp(d.amount) : ""}`]),
+        ...due.map((d) => [`⏰ ${accountName(d.account)}${d.plan ? " · " + d.plan : ""} due`, `${dayName(d.date)}${d.amount ? " · " + gbp(d.amount) : ""}`]),
       ]);
   }
 
@@ -742,7 +742,62 @@ function renderLoan(txs, withData, avg) {
   }
 }
 
+function renderPlans(txs) {
+  const box = $("plans-box");
+  box.replaceChildren();
+  const today = todayIso();
+  const plans = vault.data.plans;
+  for (const s2 of suggestPlans(txs, plans, vault.data.plansDismissed)) {
+    const card = el("div", "warn small");
+    const paid = s2.instalments.slice(0, s2.seen);
+    const left = s2.instalments.slice(s2.seen);
+    card.append(el("div", "", `Klarna ${s2.name}: your bank shows ${paid.map((i) => `${gbp(i.pence)} on ${shortDate(i.date)}`).join(" and ")}. Is this a Pay in 3 with ${left.length === 1 ? "one payment" : left.length + " payments"} of ${gbp(left[0].pence)} still to go?`));
+    const row = el("div", "btn-row");
+    const yes = el("button", "secondary", "Yes, add it"); yes.type = "button";
+    const no = el("button", "link", "No"); no.type = "button";
+    yes.addEventListener("click", async () => { const { seen, ...plan } = s2; plans.push(plan); await vault.save(); renderAdvice(); });
+    no.addEventListener("click", async () => { vault.data.plansDismissed[s2.id] = true; await vault.save(); renderAdvice(); });
+    row.append(yes, no);
+    card.append(row);
+    box.append(card);
+  }
+  const active = plans.map((pl) => ({ pl, st: planStatus(pl, today) })).sort((a, b) => (a.st.done - b.st.done) || ((a.st.next?.date || "") < (b.st.next?.date || "") ? -1 : 1));
+  if (!active.length && !box.childElementCount) box.append(el("p", "muted small", "No plans yet. When your bank statements show Klarna payments, the app will offer to add them. You can also add one below."));
+  for (const { pl, st } of active) {
+    const d = el("div", "goal-status");
+    const head = el("div", "tip-head");
+    head.append(el("span", "", `${pl.name} · ${gbp(pl.total)}`), el("span", st.done ? "ok small" : "small", st.done ? "✓ Paid off" : `${gbp(st.left)} left`));
+    d.append(head);
+    const meter = el("div", "meter"); const fill = el("span"); fill.style.width = (pl.total ? (st.paid / pl.total) * 100 : 0) + "%"; meter.append(fill); d.append(meter);
+    const ul = el("ul", "mini-list");
+    for (const i of pl.instalments) {
+      const li = el("li");
+      li.append(el("span", "", `${i.date < today ? "✓" : "○"} ${fmtDate(i.date)}`), el("span", "", gbp(i.pence)));
+      ul.append(li);
+    }
+    d.append(ul);
+    const del = el("button", "danger-link", st.done ? "Remove" : "Remove plan"); del.type = "button";
+    del.addEventListener("click", async () => { vault.data.plans = plans.filter((x) => x !== pl); await vault.save(); renderAdvice(); });
+    d.append(del);
+    box.append(d);
+  }
+}
+
+$("plan-save").addEventListener("click", async () => {
+  const name = $("plan-name").value.trim();
+  const total = Math.round(Number($("plan-total").value) * 100);
+  const first = $("plan-first").value;
+  if (!name || !(total > 0) || !first) { $("plan-error").textContent = "Fill in the shop, the total and the first payment date."; return; }
+  $("plan-error").textContent = "";
+  vault.data.plans.push(makePlan({ name, total, count: Number($("plan-count").value), firstDate: first }));
+  await vault.save();
+  for (const id of ["plan-name", "plan-total", "plan-first"]) $(id).value = "";
+  $("plan-add").open = false;
+  renderAdvice();
+});
+
 function renderOwe(txs) {
+  renderPlans(txs);
   const body = $("owe-body");
   body.replaceChildren();
   const ul = el("ul", "account-list");
@@ -766,9 +821,12 @@ function renderOwe(txs) {
     cards += owed;
   } else row("Monzo Flex", "—", "add your Monzo Flex file to see this");
 
-  const klarna = txs.filter((t) => t.repaysAccount === "klarna" || t.accountId === "klarna");
-  const lastK = klarna[0];
-  row("Klarna", "—", lastK ? `Klarna doesn't give a statement file. Last payment from your bank: ${gbp(-lastK.pence)} on ${fmtDate(lastK.date)}` : "Klarna doesn't give a statement file; its payments show in your bank statements");
+  const kLeft = vault.data.plans.reduce((s2, pl) => s2 + planStatus(pl, todayIso()).left, 0);
+  if (vault.data.plans.length) { row("Klarna", gbp(kLeft), "left to pay on your Klarna plans (below)"); cards += kLeft; }
+  else {
+    const lastK = txs.find((t) => t.repaysAccount === "klarna" || t.accountId === "klarna");
+    row("Klarna", "—", lastK ? `Last payment from your bank: ${gbp(-lastK.pence)} on ${fmtDate(lastK.date)}. Add your plans below.` : "Add your plans below");
+  }
 
   const loan = vault.data.loan;
   const ln = loanNow(loanFigures(), txs, todayIso());
