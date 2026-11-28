@@ -8,7 +8,7 @@
 // - When online, it quietly checks for a newer version of the app's code
 //   (code only; your data is never sent anywhere).
 
-const VERSION = "v20";
+const VERSION = "v21";
 const CACHE = `spending-insights-${VERSION}`;
 const APP_FILES = [
   "./",

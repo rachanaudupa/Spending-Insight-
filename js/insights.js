@@ -702,3 +702,127 @@ export function potNow(anchor, txs, wedding) {
     && (wedding ? /wedding/i.test(t.description) : !/wedding/i.test(t.description)));
   return Math.max(0, base - moves.reduce((s, t) => s + t.pence, 0));
 }
+
+// ---- smart bits ---------------------------------------------------------------
+
+/** Flexible (non-bill) spending per day, averaged over recent complete pay periods. */
+export function flexPerDay(txs, periods, withData) {
+  const done = periods.filter((p) => p.complete && !p.partialStart).slice(0, 3);
+  if (!done.length) return null;
+  let total = 0, days = 0;
+  for (const p of done) {
+    total += txs.filter((t) => t.date >= p.start && t.date <= p.end && !isFixed(t)).reduce((s, t) => s + spendValue(t, withData), 0);
+    days += daysBetween(p.start, p.end) + 1;
+  }
+  return days ? total / days : null;
+}
+
+/**
+ * Where you'll land on payday at your usual pace: pay, minus bills (paid and
+ * still to come), minus what you've spent, minus what you usually spend in
+ * the days left.
+ */
+export function predictPayday({ wb, txs, periods, withData }) {
+  const rate = flexPerDay(txs, periods, withData) ?? wb.perDay;
+  const days = wb.daysToPayday ?? 0;
+  const willSpend = Math.round(rate * days);
+  const landing = wb.left - willSpend;
+  return { landing, willSpend, days, rate: Math.round(rate) };
+}
+
+/** Spends that stand out: much bigger than usual at that place, or a big first-time buy. */
+export function unusualSpends(txs, withData, sinceIso, limit = 3) {
+  const byKey = new Map();
+  for (const t of txs) {
+    if (spendValue(t, withData) <= 0 || isFixed(t)) continue;
+    const k = merchantKey(t.description) || t.description;
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(t);
+  }
+  const out = [];
+  for (const [, list] of byKey) {
+    for (const t of list) {
+      if (t.date < sinceIso) continue;
+      const amt = -t.pence;
+      const others = list.filter((x) => x !== t).map((x) => -x.pence).sort((a, b) => a - b);
+      if (others.length >= 2) {
+        const med = others[Math.floor(others.length / 2)];
+        if (amt >= med * 2.5 && amt - med >= 2000) out.push({ t, amt, why: `${Math.round(amt / med)}× your usual ${gbp0p(med)} here` });
+      } else if (!others.length && amt >= 10000) {
+        out.push({ t, amt, why: "a big first-time buy" });
+      }
+    }
+  }
+  return out.sort((a, b) => b.amt - a.amt).slice(0, limit);
+}
+const gbp0p = (p) => "£" + Math.round(Math.abs(p) / 100).toLocaleString("en-GB");
+
+/**
+ * Money score out of 100, and what makes it up.
+ */
+export function moneyScore({ savingsRate, weeksUnder, weeksTotal, cardDebt, income, emergencyHave, emergencyGoal, weddingOnTrack }) {
+  const parts = [
+    { name: "Saving", max: 30, got: Math.round(30 * Math.max(0, Math.min(1, savingsRate / 0.2))) },
+    { name: "Sticking to budget", max: 20, got: weeksTotal ? Math.round((20 * weeksUnder) / weeksTotal) : 10 },
+    { name: "Card debt", max: 20, got: !cardDebt ? 20 : Math.round(20 * Math.max(0, 1 - cardDebt / Math.max(1, income))) },
+    { name: "Safety net", max: 15, got: emergencyGoal ? Math.round(15 * Math.min(1, emergencyHave / emergencyGoal)) : 0 },
+    { name: "Wedding on track", max: 15, got: weddingOnTrack ? 15 : 5 },
+  ];
+  return { score: parts.reduce((s, p) => s + p.got, 0), parts };
+}
+
+/** Weeks in recent pay periods that stayed within the weekly budget. */
+export function weeksHistory({ txs, withData, periods, recurring, plans, avgIncome, avgShares }) {
+  const out = [];
+  const latest = txs.reduce((m, t) => (t.date > m ? t.date : m), "");
+  for (const p of periods.slice(0, 3)) {
+    if (p.partialStart) continue;
+    const wb = weeklyBudget({ txs, withData, period: p, todayIso: p.end, recurring, plans, avgIncome, avgShares });
+    // weeklyBudget gives the last week; rebuild all weeks from its numbers.
+    const perDay = wb.perDay;
+    for (let w = weekStart(p.start); w <= p.end; w = addDays(w, 7)) {
+      const a = w < p.start ? p.start : w, we = addDays(w, 6), b = we > p.end ? p.end : we;
+      const base = Math.round(perDay * (daysBetween(a, b) + 1));
+      const spent = txs.filter((t) => t.date >= a && t.date <= b && !isFixed(t)).reduce((s, t) => s + spendValue(t, withData), 0);
+      // Only weeks your statements actually cover count.
+      const covered = txs.some((t) => t.date >= a && t.date <= b) && latest >= b;
+      if (covered) out.push({ start: w, from: a, to: b, base, spent, under: spent <= base });
+    }
+  }
+  return out;
+}
+
+/** Badges for wins. */
+export function badges({ weeks, savingsRate, cardDebt, unsorted, weddingProgress, weddingTarget, takeawayWeeks }) {
+  const list = [];
+  const streak = (() => { let n = 0; for (const w of [...weeks].sort((a, b) => (a.start < b.start ? 1 : -1))) { if (w.under) n++; else break; } return n; })();
+  if (weeks.some((w) => w.under)) list.push({ id: "under-week", icon: "🏅", name: "Under budget week" });
+  if (streak >= 3) list.push({ id: "streak-3", icon: "🔥", name: `${streak}-week streak` });
+  if (savingsRate >= 0.2) list.push({ id: "saver-20", icon: "💎", name: "Saved 20%+" });
+  if (!cardDebt) list.push({ id: "card-free", icon: "🕊️", name: "No card debt" });
+  if (!unsorted) list.push({ id: "all-sorted", icon: "✨", name: "All sorted" });
+  if (takeawayWeeks > 0) list.push({ id: "no-takeaway", icon: "🥗", name: "Takeaway-free week" });
+  for (const m of [1000, 2500, 5000]) if (weddingProgress >= m * 100 && weddingTarget >= m * 100) list.push({ id: `wed-${m}`, icon: "💍", name: `£${m.toLocaleString("en-GB")} for the wedding` });
+  return list;
+}
+
+/** One tip a day, picked from your own numbers. */
+export function dailyTip({ todayIso, leaks = [], subs = [], wb, landing }) {
+  const tips = [];
+  if (leaks[0]) tips.push(`${leaks[0].name} costs you about ${gbp0p(leaks[0].perYear)} a year. Skip it twice this week.`);
+  if (subs[0]) tips.push(`${subs[0].name} is ${gbp0p(subs[0].perYear)} a year. Still using it?`);
+  if (landing != null && landing < 0) tips.push(`At this pace you'll be ${gbp0p(-landing)} short by payday. Keep this week to essentials.`);
+  if (landing != null && landing > 0) tips.push(`You're on course to have ${gbp0p(landing)} left on payday. Move half to the wedding pot now.`);
+  if (wb) tips.push(`Your fun money this week is ${gbp0p(wb.budget)}. Decide what it's for before you spend it.`);
+  tips.push("Wait 48 hours before any non-essential buy over £30.", "Cook once, eat twice: plan two dinners from one shop.", "Check your Klarna plans before buying anything new.");
+  const day = Math.floor(Date.parse(todayIso + "T00:00:00Z") / 86_400_000);
+  return tips[day % tips.length];
+}
+
+/** Income flowing into groups, for the flow picture. */
+export function flowOf(txs, start, end, withData) {
+  const sum = rangeSummary(txs, start, end, withData);
+  const g = groupTotals(txs, start, end, withData);
+  const kept = Math.max(0, sum.income - sum.spent);
+  return { income: sum.income, parts: [...GROUPS.map((n) => ({ name: n, pence: Math.max(0, g[n]) })), { name: "Kept", pence: kept }].filter((x) => x.pence > 0) };
+}

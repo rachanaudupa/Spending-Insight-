@@ -7,7 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'none'; font-src 'none'; object-src 'none'; media-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0d12">
+  <meta name="theme-color" content="#050507">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -21,7 +21,7 @@
 </head>
 <body>
   <header class="bar">
-    <div class="brand" id="brand">Spending</div>
+    <div class="brand" id="brand">Spending <span class="brand-dot">✦</span></div>
     <div class="bar-right" id="bar-right" hidden>
       <button id="add-btn" class="round-btn" aria-label="Add a statement">＋</button>
       <button id="settings-btn" class="round-btn" aria-label="Settings">⚙︎</button>
@@ -84,41 +84,79 @@
     <section id="view-app" hidden>
       <!-- HOME -->
       <div id="tab-home" class="pane">
+        <div class="story-strip">
+          <button type="button" class="story-bubble" id="open-stories" aria-label="Your week in stories"><span>✦</span></button>
+          <div><div class="strip-title" id="greet">Your week</div><div class="muted small">Tap to see your week in stories</div></div>
+        </div>
+
+        <div class="card lux-hero tap" id="blk-week">
+          <div class="ring-hero" id="hero-ring"></div>
+          <div class="hero-center">
+            <div class="eyebrow gold">Left this week</div>
+            <div class="hero-big" id="hero-big">£0</div>
+            <div class="hero-sub" id="hero-sub"></div>
+          </div>
+          <div class="hero-foot muted small" id="hero-foot"></div>
+          <div class="blk-detail" id="week-detail" hidden><ul class="groups" id="week-groups"></ul></div>
+        </div>
+
+        <div class="duo">
+          <div class="card mini tap" id="score-card">
+            <div class="mini-label">Money score</div>
+            <div class="mini-big"><span id="score-num">0</span><small>/100</small></div>
+            <div class="mini-note" id="score-word"></div>
+          </div>
+          <div class="card mini tap" id="wed-card">
+            <div class="mini-label">💍 Wedding</div>
+            <div class="mini-big"><span id="wed-days">0</span><small> days</small></div>
+            <div class="mini-note" id="wed-saved"></div>
+          </div>
+        </div>
+
+        <div class="card smart" id="smart-card">
+          <div class="smart-row" id="predict-row">
+            <div class="smart-icon">🔮</div>
+            <div><div class="smart-title">Payday forecast</div><div class="smart-text" id="predict"></div></div>
+          </div>
+          <div class="smart-row" id="unusual-row">
+            <div class="smart-icon">⚡</div>
+            <div><div class="smart-title">Unusual spending</div><ul class="mini-list" id="unusual-list"></ul></div>
+          </div>
+          <div class="smart-row">
+            <div class="smart-icon">💡</div>
+            <div><div class="smart-title">Today's tip</div><div class="smart-text" id="tip"></div></div>
+          </div>
+        </div>
+
+        <div id="nudges"></div>
+
         <div class="card block tap" id="blk-money">
-          <div class="blk-label">💷 Money in your accounts</div>
+          <div class="blk-label">Money in your accounts</div>
           <div class="blk-number" id="money-total">£0</div>
           <div class="blk-note" id="money-note"></div>
           <ul class="mini-list blk-detail" id="money-list" hidden></ul>
         </div>
 
         <div class="card block tap" id="blk-owe">
-          <div class="blk-label">💳 You owe</div>
+          <div class="blk-label">You owe</div>
           <div class="blk-number owe" id="owe-total">£0</div>
           <div class="blk-note" id="owe-note"></div>
           <ul class="mini-list blk-detail" id="owe-list" hidden></ul>
         </div>
 
         <div class="card block tap" id="blk-save">
-          <div class="blk-label">🏦 Your savings</div>
+          <div class="blk-label">Your savings</div>
           <div class="blk-number save" id="save-total">£0</div>
           <div id="save-list"></div>
         </div>
 
-        <div class="card block hero-block tap" id="blk-week">
-          <div class="blk-label">🛍️ Safe to spend this week</div>
-          <div class="blk-number" id="hero-big">£0</div>
-          <div class="blk-note" id="hero-sub"></div>
-          <div class="progress glow-bar" id="hero-bar"><span></span></div>
-          <div class="blk-note" id="hero-foot"></div>
-          <div class="blk-detail" id="week-detail" hidden>
-            <ul class="groups" id="week-groups"></ul>
-          </div>
+        <div class="card" id="badges-card">
+          <div class="tile-head"><span>Badges</span><span class="muted small push" id="badges-count"></span></div>
+          <div class="badge-shelf" id="badge-shelf"></div>
         </div>
 
-        <div id="nudges"></div>
-
         <div class="card tile" id="card-bills">
-          <div class="tile-head"><span class="tile-icon">⏰</span><span>Coming up</span><span class="muted small push" id="bills-total"></span></div>
+          <div class="tile-head"><span>Coming up</span><span class="muted small push" id="bills-total"></span></div>
           <ul class="mini-list" id="bills-list"></ul>
         </div>
       </div>
@@ -138,6 +176,10 @@
             <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="mo-in">£0</div></div>
             <div class="stat"><div class="stat-label">Kept</div><div class="stat-value" id="mo-kept">£0</div></div>
           </div>
+        </div>
+        <div class="card">
+          <div class="tile-head"><span>Where your pay went</span></div>
+          <div class="flow" id="flow"></div>
         </div>
         <div class="card">
           <div class="tile-head"><span>By category</span><span class="muted small push" id="mo-vs-label">vs last month</span></div>
@@ -341,6 +383,15 @@
           <button type="button" class="secondary wide" id="sort-close">Done</button>
         </div>
       </div>
+
+      <!-- STORIES -->
+      <div class="stories" id="stories" hidden>
+        <div class="story-bars" id="story-bars"></div>
+        <button type="button" class="story-close" id="story-close" aria-label="Close">✕</button>
+        <div class="story" id="story"></div>
+        <div class="story-hint">Tap to go on · swipe down to close</div>
+      </div>
+      <canvas id="confetti" class="confetti" hidden></canvas>
 
       <nav class="tabbar" aria-label="Sections">
         <button data-tab="home" class="tab active"><span class="ti">🏠</span>Home</button>

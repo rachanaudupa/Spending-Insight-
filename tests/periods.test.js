@@ -141,3 +141,21 @@ test("balances and pots roll forward from the last known amount", async () => {
   assert.equal(potNow({ pence: 100000, asOf: "2026-11-15" }, txs, true), 150000);
   assert.equal(potNow({ pence: 30000, asOf: "2026-11-15" }, txs, false), 30000);
 });
+
+test("smart: unusual spends, money score, badges, tip", async () => {
+  const { unusualSpends, moneyScore, badges, dailyTip } = await import("../js/insights.js");
+  const txs = [
+    tx("2026-11-20", -9000, "spend", "Eating out", { description: "DISHOOM" }),
+    tx("2026-10-20", -2500, "spend", "Eating out", { description: "DISHOOM" }),
+    tx("2026-09-20", -2400, "spend", "Eating out", { description: "DISHOOM" }),
+    tx("2026-11-21", -15000, "spend", "Shopping", { description: "SELFRIDGES" }),
+    tx("2026-11-22", -57000, "spend", "Rent & housing", { description: "ZEDIA" }),
+  ];
+  const u = unusualSpends(txs, withData, "2026-11-01");
+  assert.deepEqual(u.map((x) => x.t.description), ["SELFRIDGES", "DISHOOM"]);
+  const s = moneyScore({ savingsRate: 0.1, weeksUnder: 2, weeksTotal: 4, cardDebt: 0, income: 200000, emergencyHave: 0, emergencyGoal: 100000, weddingOnTrack: true });
+  assert.equal(s.score, 15 + 10 + 20 + 0 + 15);
+  const b = badges({ weeks: [{ start: "a", under: true }], savingsRate: 0.25, cardDebt: 0, unsorted: 0, weddingProgress: 300000, weddingTarget: 600000, takeawayWeeks: 0 });
+  assert.ok(b.some((x) => x.id === "wed-2500") && b.some((x) => x.id === "saver-20"));
+  assert.equal(typeof dailyTip({ todayIso: "2026-11-28" }), "string");
+});

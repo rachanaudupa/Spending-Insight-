@@ -11,7 +11,8 @@ import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
   payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans, safeToSpend,
-  GROUPS, GROUP_ICON, GROUP_DEFAULT_CATEGORY, balanceNow, potNow, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
+  GROUPS, GROUP_ICON, GROUP_DEFAULT_CATEGORY, balanceNow, potNow,
+  predictPayday, unusualSpends, moneyScore, weeksHistory, badges, dailyTip, flowOf, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -198,13 +199,9 @@ const goalNow = () => ({ ...vault.data.goal, saved: weddingPot() });
 
 // Balances without typing: from the statement when it shows one, otherwise
 // worked out by adding up every payment in your history (an estimate).
+// Only exact balances: from a statement that shows one. Nothing is guessed.
 function moneyAccounts(txs) {
-  return ["monzo", "lloyds"].map((id) => {
-    const mine = txs.filter((t) => t.accountId === id);
-    let now = balanceNow(id, txs, vault.data.balances[id]);
-    if (!now && mine.length) now = { pence: Math.max(0, mine.reduce((s, t) => s + t.pence, 0)), asOf: mine[0].date, estimated: true };
-    return { id, name: accountName(id), now, has: mine.length > 0 };
-  });
+  return ["monzo", "lloyds"].map((id) => ({ id, name: accountName(id), now: balanceNow(id, txs, vault.data.balances[id]), has: txs.some((t) => t.accountId === id) }));
 }
 
 function oweItems(txs) {
@@ -224,40 +221,144 @@ function oweItems(txs) {
   return items;
 }
 
-function renderHome() {
+const GOLD = "#e6c068";
+const GROUP_COLOR = { Bills: "#c9a227", Food: "#e76624", Transport: "#338ced", Fun: "#c48bff", Other: "#8f98aa", Kept: "#3fd0a0" };
+
+/** Everything the home screen and the stories need, worked out once. */
+function homeModel() {
   const { txs, withData, today, avg, recurring } = core();
-  // 1. Money in your accounts
-  const accts = moneyAccounts(txs);
-  const known = accts.filter((a) => a.now);
-  const total = known.reduce((s, a) => s + a.now.pence, 0);
-  countUp($("money-total"), total);
-  $("money-total").classList.toggle("neg", total < 0);
-  const missing = accts.filter((a) => !a.now).map((a) => a.name);
-  const est = known.some((a) => a.now.estimated);
-  $("money-note").textContent = !known.length ? "Add a Monzo or Lloyds statement to see this."
-    : `${known.map((a) => a.name).join(" + ")}${est ? " · Monzo worked out from your history (estimate)" : ""}. Tap to see each.`;
-  $("money-list").replaceChildren(...accts.map((a) => {
-    const li = el("li");
-    const latest = txs.find((t) => t.accountId === a.id)?.date;
-    li.append(el("span", "", a.name + (a.now ? ` · ${a.now.estimated ? "estimate, " : ""}to ${shortDate(latest || a.now.asOf)}` : "")), el("span", "", a.now ? (a.now.estimated ? "≈ " : "") + gbp(a.now.pence) : "no statement yet"));
+  if (!txs.length) return { empty: true, txs };
+  const periods = payPeriods(txs, today);
+  const p = periods[0];
+  const shares = groupShares(txs, avg.months, withData);
+  const plans = vault.data.plans;
+  const avgIncome = Math.round(avg.income);
+  const wb = weeklyBudget({ txs, withData, period: p, todayIso: today, recurring, plans, avgIncome, avgShares: shares });
+  const pred = predictPayday({ wb, txs, periods, withData });
+  const since = addDaysIso(txs[0].date, -30);
+  const unusual = unusualSpends(txs, withData, since);
+  const plan = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: null, todayIso: today, plans });
+  const { g, st, paid } = goalNumbers(withData);
+  const wedding = weddingPot() + paid;
+  const owe = oweItems(txs);
+  const cardDebt = owe.filter((x) => x.name !== "Education loan").reduce((s, x) => s + x.pence, 0);
+  const weeks = weeksHistory({ txs, withData, periods, recurring, plans, avgIncome, avgShares: shares });
+  const score = moneyScore({
+    savingsRate: plan.savingsRate, weeksUnder: weeks.filter((w) => w.under).length, weeksTotal: weeks.length,
+    cardDebt, income: plan.income, emergencyHave: emergencyPot(), emergencyGoal: plan.emergency3, weddingOnTrack: !st || st.done || st.onTrack,
+  });
+  const flags = subscriptionFlags(recurring, txs, vault.data.subsKept).filter((f) => !f.kept);
+  const tip = dailyTip({ todayIso: today, leaks: plan.merchants, subs: flags, wb, landing: pred.landing });
+  const takeawayWeeks = weeks.filter((w) => !txs.some((t) => t.date >= w.from && t.date <= w.to && t.category === "Takeaways & delivery")).length;
+  const earned = badges({ weeks, savingsRate: plan.savingsRate, cardDebt, unsorted: unsortedList().length, weddingProgress: wedding, weddingTarget: g.target, takeawayWeeks });
+  const daysToWedding = Math.max(0, daysBetween(today, g.date));
+  const weekGroups = groupTotals(txs, wb.week.from, wb.week.to, withData);
+  const topGroup = Object.entries(weekGroups).filter(([k]) => k !== "Bills").sort((a, b) => b[1] - a[1])[0];
+  return { txs, withData, today, avg, recurring, p, wb, pred, unusual, plan, g, st, wedding, owe, score, tip, earned, daysToWedding, topGroup, weeks };
+}
+const addDaysIso = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
+
+function bigRing(target, pct, over) {
+  const size = 240, r = 104, c = 2 * Math.PI * r;
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  const defs = document.createElementNS(SVG, "defs");
+  const grad = document.createElementNS(SVG, "linearGradient");
+  grad.id = "goldGrad";
+  for (const [k, v] of [["x1", "0"], ["y1", "0"], ["x2", "1"], ["y2", "1"]]) grad.setAttribute(k, v);
+  for (const [o, col] of over ? [["0", "#ff9b9b"], ["1", "#eb6263"]] : [["0", "#fff1c1"], ["0.5", "#e6c068"], ["1", "#b8862b"]]) {
+    const st = document.createElementNS(SVG, "stop"); st.setAttribute("offset", o); st.setAttribute("stop-color", col); grad.append(st);
+  }
+  defs.append(grad);
+  const track = document.createElementNS(SVG, "circle");
+  for (const [k, v] of [["cx", size / 2], ["cy", size / 2], ["r", r], ["class", "big-track"]]) track.setAttribute(k, v);
+  const ticks = document.createElementNS(SVG, "circle");
+  for (const [k, v] of [["cx", size / 2], ["cy", size / 2], ["r", r + 14], ["class", "big-ticks"]]) ticks.setAttribute(k, v);
+  const arc = document.createElementNS(SVG, "circle");
+  for (const [k, v] of [["cx", size / 2], ["cy", size / 2], ["r", r], ["class", "big-arc"], ["stroke", "url(#goldGrad)"], ["stroke-dasharray", c], ["stroke-dashoffset", c], ["transform", `rotate(-90 ${size / 2} ${size / 2})`]]) arc.setAttribute(k, v);
+  svg.append(defs, ticks, track, arc);
+  target.replaceChildren(svg);
+  const off = c * (1 - Math.max(0, Math.min(1, pct)));
+  if (reduceMotion()) arc.setAttribute("stroke-dashoffset", off);
+  else requestAnimationFrame(() => requestAnimationFrame(() => arc.setAttribute("stroke-dashoffset", off)));
+}
+
+function scoreWord(n) { return n >= 80 ? "Excellent" : n >= 65 ? "Strong" : n >= 50 ? "Getting there" : "Building up"; }
+
+function renderHome() {
+  const m = homeModel();
+  const hour = new Date().getHours();
+  $("greet").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}`;
+  const parts = ["smart-card", "card-bills", "badges-card", "blk-money", "blk-owe", "blk-save", "score-card", "wed-card"];
+  if (m.empty) {
+    for (const id of parts) $(id).hidden = true;
+    $("open-stories").parentElement.hidden = true;
+    bigRing($("hero-ring"), 0, false);
+    $("hero-big").textContent = "—";
+    $("hero-sub").textContent = "Tap ＋ to add a statement";
+    $("hero-foot").textContent = "";
+    renderNudges(m.txs, new Set(), todayIso());
+    stagger($("tab-home"));
+    return;
+  }
+  for (const id of parts) $(id).hidden = false;
+  $("open-stories").parentElement.hidden = false;
+  const { txs, withData, today, wb, pred, unusual, plan, g, wedding, owe, score, tip, earned, daysToWedding } = m;
+
+  // Hero ring: spent vs left this week.
+  const over = wb.leftThisWeek < 0;
+  bigRing($("hero-ring"), wb.budget ? wb.spentThisWeek / wb.budget : 1, over);
+  $("blk-week").classList.toggle("over", over);
+  countUp($("hero-big"), wb.leftThisWeek);
+  $("hero-big").classList.toggle("neg", over);
+  $("hero-sub").textContent = `${gbp0(wb.spentThisWeek)} spent of ${gbp0(wb.budget)}`;
+  const stale = daysBetween(txs[0].date, today);
+  $("hero-foot").textContent = `Bills already taken off · Sun ${shortDate(wb.week.start)} – Sat ${shortDate(wb.week.end)}` + (stale > 3 ? ` · statements to ${shortDate(txs[0].date)}` : "");
+  $("week-groups").replaceChildren(...wb.split.filter((x) => x.budget > 0 || x.spent > 0).map((x) => groupRow(x.group, x.spent, x.budget, `${gbp0(x.spent)} of ${gbp0(x.budget)}`,
+    (e) => { e.stopPropagation(); openTx({ group: x.group, from: wb.week.from, to: wb.week.to, title: `${x.group} this week` }); })));
+
+  // Score + wedding countdown.
+  countUp($("score-num"), score.score, (v) => String(v));
+  $("score-word").textContent = scoreWord(score.score);
+  countUp($("wed-days"), daysToWedding, (v) => String(v));
+  $("wed-saved").textContent = `${gbp0(wedding)} of ${gbp0(g.target)} saved`;
+
+  // Smart.
+  $("predict").replaceChildren();
+  if (wb.daysToPayday != null) {
+    const good = pred.landing >= 0;
+    const b = el("b", good ? "good-text" : "bad-text", `${good ? "" : "-"}${gbp0(pred.landing)}`);
+    $("predict").append("At your usual pace you'll have ", b, ` left on payday (${pred.days} days).`);
+  } else $("predict").textContent = "Add more statements to see this.";
+  $("unusual-row").hidden = !unusual.length;
+  $("unusual-list").replaceChildren(...unusual.map((u) => {
+    const li = el("li", "tap");
+    li.append(el("span", "", `${u.t.description} · ${shortDate(u.t.date)}`), el("span", "", gbp0(u.amt)));
+    li.title = u.why;
+    li.append(el("div", "why-line", u.why));
     return li;
   }));
+  $("tip").textContent = tip;
 
-  // 2. You owe
-  const owe = oweItems(txs);
+  renderNudges(txs, withData, today);
+
+  // Exact balances only.
+  const accts = moneyAccounts(txs).filter((a) => a.now);
+  $("blk-money").hidden = !accts.length;
+  const total = accts.reduce((s, a) => s + a.now.pence, 0);
+  countUp($("money-total"), total);
+  $("money-total").classList.toggle("neg", total < 0);
+  $("money-note").textContent = accts.map((a) => a.name).join(" + ") + ` · from your statement${accts.length > 1 ? "s" : ""}`;
+  $("money-list").replaceChildren(...accts.map((a) => { const li = el("li"); li.append(el("span", "", `${a.name} · ${shortDate(txs.find((t) => t.accountId === a.id)?.date || a.now.asOf)}`), el("span", "", gbp(a.now.pence))); return li; }));
+
   const oweTotal = owe.reduce((s, x) => s + x.pence, 0);
   countUp($("owe-total"), oweTotal, gbp0);
   const cardsOnly = owe.filter((x) => x.name !== "Education loan").reduce((s, x) => s + x.pence, 0);
-  $("owe-note").textContent = owe.length ? `Cards and Klarna ${gbp0(cardsOnly)} · loan ${gbp0(oweTotal - cardsOnly)}. Tap to see each.` : "Nothing found yet.";
-  $("owe-list").replaceChildren(...owe.map((x) => {
-    const li = el("li"); li.append(el("span", "", x.name + (x.note ? ` (${x.note})` : "")), el("span", "", (x.approx ? "≈ " : "") + gbp(x.pence))); return li;
-  }));
+  $("owe-note").textContent = owe.length ? `Cards & Klarna ${gbp0(cardsOnly)} · loan ${gbp0(oweTotal - cardsOnly)}` : "Nothing found yet.";
+  $("owe-list").replaceChildren(...owe.map((x) => { const li = el("li"); li.append(el("span", "", x.name + (x.note ? ` (${x.note})` : "")), el("span", "", (x.approx ? "≈ " : "") + gbp(x.pence))); return li; }));
 
-  // 3. Your savings
-  const wPaid = weddingPaid(txs, withData);
-  const wPot = weddingPot() + wPaid, ePot = emergencyPot();
-  countUp($("save-total"), wPot + ePot, gbp0);
-  const plan = txs.length ? buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: null, todayIso: today }) : null;
+  const ePot = emergencyPot();
+  countUp($("save-total"), wedding + ePot, gbp0);
   const saveRow = (label, have, goal, color) => {
     const d = el("div", "save-row");
     const top = el("div", "group-top");
@@ -268,41 +369,23 @@ function renderHome() {
     return d;
   };
   $("save-list").replaceChildren(
-    saveRow("💍 Wedding (pot + already paid)", wPot, vault.data.goal.target, "linear-gradient(90deg,#c48bff,#8b7cff)"),
-    saveRow("🛟 Emergency fund", ePot, plan?.emergency3 || 0, "linear-gradient(90deg,#3fd0c9,#338ced)"),
+    saveRow("💍 Wedding", wedding, g.target, "linear-gradient(90deg,#fff1c1,#e6c068,#b8862b)"),
+    saveRow("🛟 Emergency fund", ePot, plan.emergency3, "linear-gradient(90deg,#3fd0a0,#2a9d8f)"),
   );
 
-  // 4. Safe to spend this week
-  if (!txs.length) {
-    $("hero-big").textContent = "—"; $("hero-big").dataset.v = 0;
-    $("hero-sub").textContent = "Tap ＋ at the top to add a statement.";
-    $("hero-foot").textContent = "";
-    fillBar($("hero-bar"), 0);
-    $("card-bills").hidden = true;
-    renderNudges(txs, withData, today);
-    stagger($("tab-home"));
-    return;
+  // Badges (+ confetti for new ones).
+  $("badges-count").textContent = `${earned.length} earned`;
+  $("badge-shelf").replaceChildren(...(earned.length ? earned.map((b) => { const d = el("div", "badge-item"); d.append(el("div", "badge-icon", b.icon), el("div", "badge-name", b.name)); return d; })
+    : [el("p", "muted small", "Stay under your weekly budget to earn your first badge.")]));
+  const seen = vault.data.badgesSeen || {};
+  const fresh = earned.filter((b) => !seen[b.id]);
+  if (fresh.length) {
+    vault.data.badgesSeen = { ...seen, ...Object.fromEntries(fresh.map((b) => [b.id, today])) };
+    vault.save();
+    setTimeout(() => celebrate(fresh.length === 1 ? `${fresh[0].icon} New badge: ${fresh[0].name}` : `🏅 ${fresh.length} new badges!`), 600);
   }
-  $("card-bills").hidden = false;
-  const p = payPeriods(txs, today)[0];
-  const wb = weeklyBudget({ txs, withData, period: p, todayIso: today, recurring, plans: vault.data.plans, avgIncome: Math.round(avg.income), avgShares: groupShares(txs, avg.months, withData) });
-  const over = wb.leftThisWeek < 0;
-  countUp($("hero-big"), wb.leftThisWeek);
-  $("hero-big").classList.toggle("neg", over);
-  $("hero-sub").textContent = over ? `You're over this week's ${gbp0(wb.budget)}.` : `left of ${gbp0(wb.budget)} this week (Sun–Sat)`;
-  $("hero-bar").classList.toggle("over", over);
-  fillBar($("hero-bar"), wb.budget ? (wb.spentThisWeek / wb.budget) * 100 : 100);
-  const stale = daysBetween(txs[0].date, today);
-  $("hero-foot").textContent = [
-    `Rent, loan and bills are already taken off.` + (wb.daysToPayday != null ? ` Payday in ${wb.daysToPayday} days.` : ""),
-    stale > 3 ? `Your newest statement goes up to ${shortDate(txs[0].date)}.` : "",
-  ].filter(Boolean).join(" ");
-  $("week-groups").replaceChildren(...wb.split.filter((g) => g.budget > 0 || g.spent > 0).map((g) => groupRow(g.group, g.spent, g.budget, `${gbp0(g.spent)} of ${gbp0(g.budget)}`,
-    (e) => { e.stopPropagation(); openTx({ group: g.group, from: wb.week.from, to: wb.week.to, title: `${g.group} this week` }); })));
 
-  renderNudges(txs, withData, today);
-
-  // Coming up before payday.
+  // Coming up.
   const due = dueDates(txs, vault.data.balances, today, vault.data.plans).filter((d) => d.source !== "plan");
   const items = [
     ...wb.toCome.map((x) => ({ name: x.name, date: x.date, pence: x.pence })),
@@ -317,6 +400,149 @@ function renderHome() {
     return li;
   }) : [el("li", "muted small", "Nothing due before payday.")]));
   stagger($("tab-home"));
+}
+$("score-card").addEventListener("click", () => openStories("score"));
+$("wed-card").addEventListener("click", () => switchTab("settings", { open: "goals" }));
+
+// ---- confetti -----------------------------------------------------------------
+function celebrate(text) {
+  if (text) toast(text);
+  if (reduceMotion()) return;
+  const cv = $("confetti");
+  cv.hidden = false;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const colors = ["#fff1c1", "#e6c068", "#b8862b", "#ffffff", "#c48bff", "#3fd0a0"];
+  const bits = Array.from({ length: 140 }, () => ({
+    x: innerWidth / 2 + (Math.random() - 0.5) * 80, y: innerHeight * 0.35,
+    vx: (Math.random() - 0.5) * 12, vy: -Math.random() * 12 - 4, s: 4 + Math.random() * 5,
+    r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.3, c: colors[Math.floor(Math.random() * colors.length)],
+  }));
+  const t0 = performance.now();
+  const frame = (now) => {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const b of bits) {
+      b.vy += 0.32; b.vx *= 0.99; b.x += b.vx; b.y += b.vy; b.r += b.vr;
+      ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.r); ctx.fillStyle = b.c; ctx.fillRect(-b.s / 2, -b.s / 4, b.s, b.s / 2); ctx.restore();
+    }
+    if (now - t0 < 2600) requestAnimationFrame(frame);
+    else { ctx.clearRect(0, 0, innerWidth, innerHeight); cv.hidden = true; }
+  };
+  requestAnimationFrame(frame);
+}
+function toast(text) {
+  const t = el("div", "toast", text);
+  document.body.append(t);
+  setTimeout(() => t.classList.add("show"), 20);
+  setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 400); }, 3200);
+}
+
+// ---- stories --------------------------------------------------------------------
+let storyIdx = 0, storyList = [], storyTimer = null;
+function buildStories(m) {
+  const s = [];
+  const { wb, pred, unusual, score, tip, earned, daysToWedding, wedding, g, topGroup, p, txs, withData } = m;
+  s.push({ id: "week", bg: "s1", kicker: "This week", big: gbp0(wb.spentThisWeek), line: `spent of your ${gbp0(wb.budget)}`,
+    sub: topGroup && topGroup[1] > 0 ? `Most of it on ${topGroup[0].toLowerCase()}: ${gbp0(topGroup[1])}` : "A quiet week so far." });
+  if (wb.daysToPayday != null) s.push({ id: "payday", bg: "s2", kicker: "Payday forecast", big: (pred.landing < 0 ? "-" : "") + gbp0(pred.landing),
+    line: `left when you're paid in ${pred.days} days`, sub: pred.landing >= 0 ? "On course. Keep going." : "Keep the rest of this week to essentials." });
+  const flow = flowOf(txs, p.start, p.end, withData);
+  if (flow.income > 0) {
+    const kept = flow.parts.find((x) => x.name === "Kept")?.pence || 0;
+    s.push({ id: "pay", bg: "s3", kicker: "Your pay so far", big: gbp0(kept), line: `kept from ${gbp0(flow.income)}`, sub: flow.parts.filter((x) => x.name !== "Kept").map((x) => `${x.name} ${gbp0(x.pence)}`).join(" · ") });
+  }
+  if (unusual.length) s.push({ id: "unusual", bg: "s4", kicker: "Stood out", big: gbp0(unusual[0].amt), line: unusual[0].t.description, sub: unusual[0].why });
+  s.push({ id: "score", bg: "s5", kicker: "Money score", big: `${score.score}`, line: `out of 100 · ${scoreWord(score.score)}`, sub: score.parts.map((x) => `${x.name} ${x.got}/${x.max}`).join(" · ") });
+  s.push({ id: "wedding", bg: "s6", kicker: "Wedding", big: `${daysToWedding} days`, line: `${gbp0(wedding)} of ${gbp0(g.target)} saved`, sub: m.st && !m.st.done ? `${gbp0(m.st.perMonthNeeded)} a month gets you there.` : "Fully covered. 🎉" });
+  if (earned.length) s.push({ id: "badges", bg: "s7", kicker: "Badges", big: earned.map((b) => b.icon).join(""), line: earned.map((b) => b.name).join(" · "), sub: "Keep the streak going.", confetti: true });
+  s.push({ id: "tip", bg: "s8", kicker: "Today's tip", big: "💡", line: tip, sub: "" });
+  return s;
+}
+function openStories(startId) {
+  const m = homeModel();
+  if (m.empty) return;
+  storyList = buildStories(m);
+  storyIdx = Math.max(0, storyList.findIndex((x) => x.id === startId));
+  $("story-bars").replaceChildren(...storyList.map(() => { const b = el("div", "sbar"); b.append(el("span")); return b; }));
+  $("stories").hidden = false;
+  requestAnimationFrame(() => $("stories").classList.add("open"));
+  showStory();
+}
+function closeStories() {
+  clearTimeout(storyTimer);
+  $("stories").classList.remove("open");
+  setTimeout(() => { $("stories").hidden = true; }, reduceMotion() ? 0 : 250);
+}
+function showStory() {
+  clearTimeout(storyTimer);
+  const st = storyList[storyIdx];
+  if (!st) { closeStories(); return; }
+  [...$("story-bars").children].forEach((b, i) => { b.className = "sbar" + (i < storyIdx ? " done" : i === storyIdx ? " now" : ""); });
+  const box = $("story");
+  box.className = "story " + st.bg;
+  box.replaceChildren(el("div", "s-kicker", st.kicker), el("div", "s-big", st.big), el("div", "s-line", st.line), el("div", "s-sub", st.sub));
+  if (st.confetti) celebrate();
+  storyTimer = setTimeout(() => { storyIdx++; showStory(); }, 5000);
+}
+{
+  const ov = $("stories");
+  let y0 = null;
+  ov.addEventListener("pointerdown", (e) => { y0 = e.clientY; });
+  ov.addEventListener("pointerup", (e) => {
+    if (e.target.closest("#story-close")) return;
+    const dy = y0 === null ? 0 : e.clientY - y0; y0 = null;
+    if (dy > 80) { closeStories(); return; }
+    if (e.clientX < innerWidth / 3) storyIdx = Math.max(0, storyIdx - 1); else storyIdx++;
+    showStory();
+  });
+  $("story-close").addEventListener("click", closeStories);
+  $("open-stories").addEventListener("click", () => openStories());
+}
+
+// ---- flow picture (Months) -----------------------------------------------------
+function renderFlow(target, flow) {
+  target.replaceChildren();
+  if (!flow.income && !flow.parts.length) { target.append(el("p", "muted small", "No pay found in this period.")); return; }
+  const W = 340, H = 240, nodeW = 12, gap = 6;
+  const total = Math.max(flow.income, flow.parts.reduce((s, x) => s + x.pence, 0)) || 1;
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Pay ${gbp0(flow.income)}: ` + flow.parts.map((x) => `${x.name} ${gbp0(x.pence)}`).join(", "));
+  const usable = H - gap * (flow.parts.length - 1);
+  const leftH = (flow.income / total) * usable + gap * (flow.parts.length - 1);
+  const mk = (tag, attrs) => { const n = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+  svg.append(mk("rect", { x: 0, y: 0, width: nodeW, height: Math.max(4, leftH), rx: 3, fill: GOLD }));
+  let ly = 0, ry = 0;
+  const labels = [];
+  const x1 = nodeW, x2 = W - 128;
+  flow.parts.forEach((part, i) => {
+    const h = Math.max(2, (part.pence / total) * usable);
+    const color = GROUP_COLOR[part.name] || "#888";
+    const path = mk("path", {
+      d: `M${x1},${ly} C${(x1 + x2) / 2},${ly} ${(x1 + x2) / 2},${ry} ${x2},${ry} L${x2},${ry + h} C${(x1 + x2) / 2},${ry + h} ${(x1 + x2) / 2},${ly + h} ${x1},${ly + h} Z`,
+      fill: color, "fill-opacity": 0.35, class: "flow-band",
+    });
+    path.style.animationDelay = `${i * 90}ms`;
+    svg.append(path, mk("rect", { x: x2, y: ry, width: nodeW, height: h, rx: 3, fill: color }));
+    labels.push({ y: ry + h / 2, part });
+    ly += h; ry += h + gap;
+  });
+  // Labels: keep them apart so small slices stay readable.
+  for (let i = 1; i < labels.length; i++) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 30);
+  const overflow = labels.length ? labels.at(-1).y + 16 - H : 0;
+  if (overflow > 0) for (const l of labels) l.y -= overflow;
+  for (let i = labels.length - 2; i >= 0; i--) labels[i].y = Math.min(labels[i].y, labels[i + 1].y - 30);
+  for (const { y, part } of labels) {
+    const t1 = mk("text", { x: x2 + nodeW + 8, y: y - 2, class: "flow-name" }); t1.textContent = part.name;
+    const t2 = mk("text", { x: x2 + nodeW + 8, y: y + 13, class: "flow-val" }); t2.textContent = gbp0(part.pence);
+    svg.append(t1, t2);
+  }
+  const lab = mk("text", { x: nodeW + 6, y: 14, class: "flow-name" }); lab.textContent = `Pay ${gbp0(flow.income)}`;
+  svg.append(lab);
+  target.append(svg);
 }
 
 // Tap a block to open or close its details.
@@ -495,6 +721,7 @@ function renderMonths() {
     $("mo-vs").className = "hero-sub " + (d > 500 ? "bad-text" : d < -500 ? "good-text" : "");
   } else { $("mo-vs").textContent = "First month in your statements"; $("mo-vs").className = "hero-sub"; }
   $("mo-vs-label").textContent = pg ? "vs last month" : "";
+  renderFlow($("flow"), flowOf(txs, p.start, p.end, withData));
   const max = Math.max(1, ...Object.values(g));
   $("mo-groups").replaceChildren(...GROUPS.map((name) => {
     const v = g[name];
@@ -1154,6 +1381,11 @@ function enterApp() {
   show("view-app");
   currentTab = "";
   switchTab("home");
+  if (vault.data.transactions.length && vault.data.settings.storySeen !== todayIso()) {
+    vault.data.settings.storySeen = todayIso();
+    vault.save();
+    setTimeout(() => openStories(), 700);
+  }
 }
 
 let restoreReturnTo = "view-setup";
