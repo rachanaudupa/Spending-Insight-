@@ -21,10 +21,11 @@
 </head>
 <body>
   <header class="bar">
-    <div class="brand">Spending Insights</div>
+    <div class="brand" id="brand">Spending</div>
     <div class="bar-right" id="bar-right" hidden>
-      <span class="badge">Offline</span>
-      <button id="lock-btn" class="secondary">Lock</button>
+      <button id="add-btn" class="round-btn" aria-label="Add a statement">＋</button>
+      <button id="settings-btn" class="round-btn" aria-label="Settings">⚙︎</button>
+      <button id="lock-btn" class="round-btn" aria-label="Lock">🔒</button>
     </div>
   </header>
 
@@ -81,94 +82,76 @@
     </section>
 
     <section id="view-app" hidden>
-      <!-- HOME: month view -->
-      <div id="tab-home">
-        <div class="card reminder" id="home-reminder" hidden>
-          <div id="home-reminder-text"></div>
-          <button type="button" class="secondary" id="home-reminder-btn">➕ Add statements</button>
+      <!-- HOME -->
+      <div id="tab-home" class="pane">
+        <div id="nudges"></div>
+
+        <div class="hero-card glow" id="hero">
+          <div class="eyebrow" id="hero-eyebrow">Left to spend this week</div>
+          <div class="hero-big" id="hero-big">£0</div>
+          <div class="hero-sub" id="hero-sub"></div>
+          <div class="progress glow-bar" id="hero-bar"><span></span></div>
+          <div class="hero-foot muted small" id="hero-foot"></div>
         </div>
 
-        <div class="card due-card" id="home-due-card" hidden>
-          <h2>⏰ Payments coming up</h2>
-          <ul id="home-due" class="mini-list"></ul>
+        <div class="card tile" id="card-left">
+          <div class="tile-head"><span class="tile-icon">💷</span><span>Left until payday</span></div>
+          <div class="tile-number" id="left-num">£0</div>
+          <div class="muted small" id="left-note"></div>
         </div>
 
+        <div class="card tile" id="card-week">
+          <div class="tile-head"><span class="tile-icon">🗓️</span><span>This week</span><span class="muted small push" id="week-range"></span></div>
+          <ul class="groups" id="week-groups"></ul>
+        </div>
+
+        <div class="card tile" id="card-bills">
+          <div class="tile-head"><span class="tile-icon">⏰</span><span>Coming up</span><span class="muted small push" id="bills-total"></span></div>
+          <ul class="mini-list" id="bills-list"></ul>
+        </div>
+
+        <div class="rings" id="rings"></div>
+      </div>
+
+      <!-- MONTHS -->
+      <div id="tab-months" class="pane" hidden>
         <div class="month-switch">
-          <button type="button" class="icon-btn" id="m-prev" aria-label="Previous pay period">‹</button>
-          <div class="month-label"><div id="home-title">This month</div><small id="home-sub"></small></div>
-          <button type="button" class="icon-btn" id="m-next" aria-label="Next pay period">›</button>
+          <button type="button" class="icon-btn" id="m-prev" aria-label="Previous month">‹</button>
+          <div class="month-label"><div id="mo-title">This month</div><small id="mo-sub"></small></div>
+          <button type="button" class="icon-btn" id="m-next" aria-label="Next month">›</button>
         </div>
-
-        <div class="card glow">
-          <div class="eyebrow" id="home-eyebrow">Left until payday</div>
-          <div class="big-number" id="home-left">£0</div>
-          <div class="rate-row"><span class="chip" id="home-rate">—</span><span class="muted small" id="home-vs"></span></div>
-          <div class="safe" id="home-safe" hidden>
-            <div class="stat-label">Safe to spend each week until payday</div>
-            <div class="safe-number" id="home-safe-week">£0</div>
-            <div class="muted small" id="home-safe-note"></div>
-            <details id="home-safe-more"><summary>Still to pay before payday</summary><ul class="mini-list" id="home-safe-list"></ul></details>
-          </div>
+        <div class="hero-card glow">
+          <div class="eyebrow">Spent</div>
+          <div class="hero-big" id="mo-spent">£0</div>
+          <div class="hero-sub" id="mo-vs"></div>
           <div class="stats two">
-            <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="home-income">£0</div></div>
-            <div class="stat"><div class="stat-label">Went out</div><div class="stat-value" id="home-spent">£0</div></div>
+            <div class="stat"><div class="stat-label">Came in</div><div class="stat-value" id="mo-in">£0</div></div>
+            <div class="stat"><div class="stat-label">Kept</div><div class="stat-value" id="mo-kept">£0</div></div>
           </div>
-          <p class="muted small" id="home-note"></p>
         </div>
-
-        <div class="card" id="fun-card">
-          <div class="card-head"><h2>🎉 Fun money this week</h2><span class="muted small" id="fun-week"></span></div>
-          <div class="your-number" id="fun-left">£0</div>
-          <div class="meter big" id="fun-meter"><span></span></div>
-          <p class="muted small" id="fun-text"></p>
-          <details id="fun-edit">
-            <summary>Change weekly limit</summary>
-            <label>Weekly fun money (£) <input type="number" id="fun-limit" min="0" step="5" inputmode="decimal"></label>
-            <button type="button" id="fun-save">Save limit</button>
-          </details>
-        </div>
-
         <div class="card">
-          <h2>Where it went</h2>
-          <div class="stack" id="home-stack" role="img"></div>
-          <ul class="legend" id="home-legend"></ul>
-          <ul id="home-cats" class="bars"></ul>
-        </div>
-
-        <div class="card">
-          <h2>💧 Top leaks</h2>
-          <p class="muted small">Non-essential places where money quietly adds up, with what they'd cost over a year at this rate.</p>
-          <ul id="home-leaks" class="tx-list"></ul>
-        </div>
-
-        <div class="card" id="home-unknown-card" hidden>
-          <h2>❓ Not sure what this is</h2>
-          <div class="your-number" id="home-unknown-total">£0</div>
-          <p class="muted small">The app couldn't tell what these were for. Sort them once and it remembers the shop next time.</p>
-          <ul id="home-unknown" class="mini-list"></ul>
-          <div class="btn-row"><button type="button" class="secondary" id="home-unknown-sort">Sort these now</button></div>
-        </div>
-
-        <div class="card" id="home-budgets-card" hidden>
-          <h2>Budgets this pay period</h2>
-          <div id="home-budgets"></div>
-        </div>
-
-        <div class="card">
-          <h2 id="trend-title">Last 12 pay periods</h2>
-          <p class="muted small">What you kept each time. Tap a bar to open it.</p>
-          <div class="trend" id="home-trend"></div>
-        </div>
-
-        <div class="card">
-          <h2>Accounts</h2>
-          <ul id="account-list" class="account-list"></ul>
-          <p class="muted small" id="tx-count"></p>
+          <div class="tile-head"><span>By category</span><span class="muted small push" id="mo-vs-label">vs last month</span></div>
+          <ul class="groups" id="mo-groups"></ul>
         </div>
       </div>
 
-      <!-- ADD STATEMENT -->
-      <div id="tab-import" hidden>
+      <!-- PLAN -->
+      <div id="tab-advice" class="pane" hidden>
+        <div class="hero-card glow step-card" id="next-step"></div>
+
+        <div class="card">
+          <div class="tile-head"><span class="tile-icon">💧</span><span>Top 3 leaks</span></div>
+          <ul class="tx-list" id="leaks"></ul>
+        </div>
+
+        <div class="card">
+          <div class="tile-head"><span class="tile-icon">🔁</span><span>Subscriptions</span><span class="muted small push" id="subs-total"></span></div>
+          <div id="subs"></div>
+        </div>
+        <p class="muted small disclaimer">Guidance from your statements, not regulated financial advice.</p>
+      </div>
+
+      <div id="tab-import" class="pane" hidden>
         <div class="card">
           <h1>Add a statement</h1>
           <p class="muted">Pick the statement you downloaded: a <strong>CSV</strong> or <strong>PDF</strong> file both work. Any dates are fine, including 2025. The file is only read on this phone.</p>
@@ -213,127 +196,18 @@
         </div>
       </div>
 
-      <!-- PLAN -->
-      <div id="tab-advice" hidden>
-        <div class="card glow">
-          <div class="eyebrow">Your money plan</div>
-          <div class="big-number" id="plan-rate">—</div>
-          <div class="muted small" id="plan-rate-sub">of your income kept each month</div>
-          <div class="stats three">
-            <div class="stat"><div class="stat-label">Essentials</div><div class="stat-value" id="plan-ess">£0</div></div>
-            <div class="stat"><div class="stat-label">Lifestyle</div><div class="stat-value" id="plan-life">£0</div></div>
-            <div class="stat"><div class="stat-label">Commitments</div><div class="stat-value" id="plan-comm">£0</div></div>
-          </div>
-          <p class="muted small" id="plan-basis"></p>
-        </div>
-
-        <ol class="steps" id="plan-steps"></ol>
-
+      <!-- TRANSACTIONS (opened by tapping a category) -->
+      <div id="tab-tx" class="pane" hidden>
+        <div class="sub-head"><button type="button" class="icon-btn" id="tx-back" aria-label="Back">‹</button><h1 id="tx-title">Transactions</h1></div>
         <div class="card">
-          <div class="step-head"><span class="step-no">★</span><h2>Goals</h2></div>
-          <div class="goal-row">
-            <div class="hero-top"><span class="hero-icon">💍</span><span id="goal-title">Wedding fund</span></div>
-            <div id="goal-body"></div>
-            <details id="goal-edit">
-              <summary>Change goal</summary>
-              <label>Goal name <input type="text" id="goal-name" maxlength="40"></label>
-              <label>Amount needed (£) <input type="number" id="goal-target" min="0" step="50" inputmode="decimal"></label>
-              <label>Needed by <input type="date" id="goal-date"></label>
-              <label>Saved for it so far (£) <small>(money put aside, not yet spent)</small>
-                <input type="number" id="goal-saved" min="0" step="10" inputmode="decimal"></label>
-              <p class="muted small" id="goal-pot-hint"></p>
-              <button type="button" id="goal-save">Save goal</button>
-            </details>
-          </div>
-          <hr>
-          <div class="goal-row">
-            <div class="hero-top"><span class="hero-icon">🛟</span><span>Emergency fund</span></div>
-            <div id="emerg-body"></div>
-            <details id="emerg-edit">
-              <summary>Already saved some?</summary>
-              <label>Emergency savings you already have (£) <input type="number" id="emerg-saved" min="0" step="50" inputmode="decimal"></label>
-              <button type="button" id="emerg-save">Save</button>
-            </details>
-          </div>
-          <hr>
-          <div class="goal-row">
-            <div class="hero-top"><span class="hero-icon">🎓</span><span>Education loan</span></div>
-            <div id="loan-body"></div>
-            <details id="loan-edit">
-              <summary>Loan details</summary>
-              <p class="muted small">Enter the amount owed once. After that the app takes off your loan payments as they appear in your statements.</p>
-              <label>Amount still owed today (₹) <input type="number" id="loan-balance" min="0" step="1000" inputmode="decimal"></label>
-              <label>Interest rate (% a year) <input type="number" id="loan-rate" min="0" max="40" step="0.05" inputmode="decimal"></label>
-              <label>Rupees per £1 <input type="number" id="loan-fx" min="1" step="0.1" inputmode="decimal"></label>
-              <button type="button" id="loan-save">Save loan details</button>
-            </details>
-          </div>
+          <input type="search" id="tx-search" placeholder="Search, e.g. Tesco" autocomplete="off">
+          <p class="muted small" id="tx-summary"></p>
+          <ul id="tx-list" class="tx-list"></ul>
         </div>
-
-        <div class="card">
-          <h2>💳 What you owe</h2>
-          <div id="owe-body"></div>
-          <h2>🛍️ Klarna plans</h2>
-          <div id="plans-box"></div>
-          <details id="plan-add">
-            <summary>Add a Klarna plan</summary>
-            <p class="muted small">Klarna doesn't give a statement file. Copy these from the plan in the Klarna app.</p>
-            <label>Shop <input type="text" id="plan-name" maxlength="40" placeholder="e.g. Emirates"></label>
-            <label>Total price (£) <input type="number" id="plan-total" min="0" step="0.01" inputmode="decimal"></label>
-            <label>First payment date <input type="date" id="plan-first"></label>
-            <label>Number of payments <select id="plan-count"><option value="3" selected>3 (Pay in 3)</option><option value="4">4</option><option value="6">6</option><option value="12">12</option></select></label>
-            <p class="error" id="plan-error" role="alert"></p>
-            <button type="button" id="plan-save">Add plan</button>
-          </details>
-        </div>
-
-        <details class="card fold">
-          <summary><h2>More ideas to save</h2></summary>
-          <p class="muted small" id="tips-note"></p>
-          <ul id="tips" class="tips"></ul>
-        </details>
-
-        <details class="card fold">
-          <summary><h2>Average month by category</h2></summary>
-          <p class="muted small" id="cats-note"></p>
-          <ul id="cats" class="bars"></ul>
-        </details>
-
-        <details class="card fold">
-          <summary><h2>Regular payments</h2></summary>
-          <p class="muted small" id="recurring-note"></p>
-          <ul id="recurring" class="tx-list"></ul>
-        </details>
-
-        <details class="card fold" id="budgets-fold">
-          <summary><h2>Monthly budgets</h2></summary>
-          <p class="muted small">Set a limit for any category. The month view warns you when you're getting close.</p>
-          <button type="button" class="secondary" id="budget-suggest">Suggest budgets for me</button>
-          <ul id="budgets" class="budget-edit"></ul>
-        </details>
-
-        <details class="card fold">
-          <summary><h2>Month by month table</h2></summary>
-          <table class="months"><thead><tr><th>Month</th><th>Spent</th><th>Came in</th><th>Kept</th></tr></thead><tbody id="months"></tbody></table>
-        </details>
-
-        <p class="muted small disclaimer">This plan is worked out on your phone from your statements using common rules of thumb. It's guidance, not regulated financial advice.</p>
       </div>
 
-      <!-- TRANSACTIONS -->
-      <div id="tab-tx" class="card" hidden>
-        <h1>Transactions</h1>
-        <input type="search" id="tx-search" placeholder="Search, e.g. Tesco" autocomplete="off">
-        <div class="filter-row">
-          <select id="tx-account"></select>
-          <select id="tx-category"></select>
-        </div>
-        <div class="warn small" id="tx-unsorted" hidden></div>
-        <p class="muted small" id="tx-summary"></p>
-        <ul id="tx-list" class="tx-list"></ul>
-      </div>
-
-      <div id="tab-settings" class="card" hidden>
+      <div id="tab-settings" class="pane" hidden>
+        <div class="card">
         <h1>Settings</h1>
 
         <h2>Auto-lock</h2>
@@ -375,12 +249,93 @@
         <p class="muted">Old backup files still open with the password they were saved with.</p>
       </div>
 
+        <h2 class="section-title">Details</h2>
+        <details class="card fold">
+          <summary><h2>🎯 Goals</h2></summary>
+          <div class="goal-row">
+            <div class="hero-top"><span class="hero-icon">💍</span><span id="goal-title">Wedding fund</span></div>
+            <div id="goal-body"></div>
+            <details id="goal-edit">
+              <summary>Change goal</summary>
+              <label>Goal name <input type="text" id="goal-name" maxlength="40"></label>
+              <label>Amount needed (£) <input type="number" id="goal-target" min="0" step="50" inputmode="decimal"></label>
+              <label>Needed by <input type="date" id="goal-date"></label>
+              <label>Saved for it so far (£) <small>(money put aside, not yet spent)</small>
+                <input type="number" id="goal-saved" min="0" step="10" inputmode="decimal"></label>
+              <p class="muted small" id="goal-pot-hint"></p>
+              <button type="button" id="goal-save">Save goal</button>
+            </details>
+          </div>
+          <hr>
+          <div class="goal-row">
+            <div class="hero-top"><span class="hero-icon">🛟</span><span>Emergency fund</span></div>
+            <div id="emerg-body"></div>
+            <details id="emerg-edit">
+              <summary>Already saved some?</summary>
+              <label>Emergency savings you already have (£) <input type="number" id="emerg-saved" min="0" step="50" inputmode="decimal"></label>
+              <button type="button" id="emerg-save">Save</button>
+            </details>
+          </div>
+          <hr>
+          <div class="goal-row">
+            <div class="hero-top"><span class="hero-icon">🎓</span><span>Education loan</span></div>
+            <div id="loan-body"></div>
+            <details id="loan-edit">
+              <summary>Loan details</summary>
+              <p class="muted small">Enter the amount owed once. After that the app takes off your loan payments as they appear in your statements.</p>
+              <label>Amount still owed today (₹) <input type="number" id="loan-balance" min="0" step="1000" inputmode="decimal"></label>
+              <label>Interest rate (% a year) <input type="number" id="loan-rate" min="0" max="40" step="0.05" inputmode="decimal"></label>
+              <label>Rupees per £1 <input type="number" id="loan-fx" min="1" step="0.1" inputmode="decimal"></label>
+              <button type="button" id="loan-save">Save loan details</button>
+            </details>
+          </div>
+        </details>
+
+        <details class="card fold">
+          <summary><h2>💳 What you owe</h2></summary>
+          <div id="owe-body"></div>
+          <h2>🛍️ Klarna plans</h2>
+          <div id="plans-box"></div>
+          <details id="plan-add">
+            <summary>Add a Klarna plan</summary>
+            <p class="muted small">Klarna doesn't give a statement file. Copy these from the plan in the Klarna app.</p>
+            <label>Shop <input type="text" id="plan-name" maxlength="40" placeholder="e.g. Emirates"></label>
+            <label>Total price (£) <input type="number" id="plan-total" min="0" step="0.01" inputmode="decimal"></label>
+            <label>First payment date <input type="date" id="plan-first"></label>
+            <label>Number of payments <select id="plan-count"><option value="3" selected>3 (Pay in 3)</option><option value="4">4</option><option value="6">6</option><option value="12">12</option></select></label>
+            <p class="error" id="plan-error" role="alert"></p>
+            <button type="button" id="plan-save">Add plan</button>
+          </details>
+        </details>
+
+        <details class="card fold">
+          <summary><h2>🏦 Accounts</h2></summary>
+          <ul id="account-list" class="account-list"></ul>
+          <p class="muted small" id="tx-count"></p>
+          <div class="btn-row"><button type="button" class="secondary" id="all-tx-btn">See all transactions</button></div>
+        </details>
+      </div>
+
+      <!-- QUICK SORT -->
+      <div class="sheet-backdrop" id="sorter" hidden>
+        <div class="sheet" role="dialog" aria-label="Quick sort">
+          <div class="sheet-grab"></div>
+          <div class="tile-head"><span>Quick sort</span><span class="muted small push" id="sort-count"></span></div>
+          <div class="sort-card" id="sort-card">
+            <div class="sort-amt" id="sort-amt"></div>
+            <div class="sort-desc" id="sort-desc"></div>
+            <div class="muted small" id="sort-meta"></div>
+          </div>
+          <div class="sort-chips" id="sort-chips"></div>
+          <p class="muted small center">Swipe the card left to skip.</p>
+          <button type="button" class="secondary wide" id="sort-close">Done</button>
+        </div>
+      </div>
+
       <nav class="tabbar" aria-label="Sections">
         <button data-tab="home" class="tab active"><span class="ti">🏠</span>Home</button>
+        <button data-tab="months" class="tab"><span class="ti">📅</span>Months</button>
         <button data-tab="advice" class="tab"><span class="ti">🧭</span>Plan</button>
-        <button data-tab="import" class="tab"><span class="ti">➕</span>Add</button>
-        <button data-tab="tx" class="tab"><span class="ti">📋</span>Spending</button>
-        <button data-tab="settings" class="tab"><span class="ti">⚙️</span>Settings</button>
       </nav>
     </section>
   </main>

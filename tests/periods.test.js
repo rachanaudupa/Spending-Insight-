@@ -102,3 +102,28 @@ test("safe to spend per week takes off bills and Klarna still to come before pay
   assert.equal(r.days, 28);
   assert.equal(r.perWeek, Math.floor((r.free / 28) * 7));
 });
+
+test("weekly budget: bills off first, Sunday weeks, overspend spread over the weeks left", async () => {
+  const { weeklyBudget, weekStart, groupOf } = await import("../js/insights.js");
+  assert.equal(weekStart("2026-11-28"), "2026-11-22"); // Saturday -> Sunday before
+  const txs = [
+    tx("2026-11-01", 210000, "income", "Other", { description: "ACME SALARY" }),
+    tx("2026-11-02", -57000, "spend", "Rent & housing", { description: "ZEDIA" }),
+    tx("2026-11-03", -40000, "spend", "Education loan", { description: "Remitly" }),
+    tx("2026-11-04", -30000, "spend", "Eating out", { description: "DISHOOM" }), // big week 1
+    tx("2026-11-10", -2000, "spend", "Groceries", { description: "TESCO" }),
+    tx("2026-11-12", -3200, "repayment", "Clothes & beauty", { description: "KLARNA*ASOS", repaysAccount: "klarna" }),
+  ].sort((a, b) => (a.date < b.date ? 1 : -1));
+  assert.equal(groupOf(txs.find((t) => t.repaysAccount)), "Bills");
+  const period = { start: "2026-11-01", end: "2026-11-30", nextPayday: "2026-12-01" };
+  const b = weeklyBudget({ txs, withData, period, todayIso: "2026-11-10" });
+  assert.equal(b.fixedSoFar, 57000 + 40000 + 3200);
+  assert.equal(b.spendable, 210000 - 100200);
+  assert.equal(b.week.start, "2026-11-08");
+  assert.equal(b.weeksTotal, 5);
+  const base1 = Math.round(b.perDay * 7);
+  assert.ok(b.cut > 0 && b.budget === Math.max(0, b.week.base - Math.round((30000 - base1) / 4)));
+  assert.equal(b.spentThisWeek, 2000);
+  assert.equal(b.left, b.spendable - 32000);
+  assert.equal(b.lastWeek.leftover, base1 - 30000);
+});

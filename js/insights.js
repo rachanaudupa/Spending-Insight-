@@ -373,7 +373,7 @@ export function payPeriods(txs, todayIso) {
   }
   // Spending before the first payday gets its own (partial) period.
   const earliest = txs.reduce((m, t) => (!m || t.date < m ? t.date : m), "");
-  if (earliest && earliest < paydays[0]) out.unshift({ start: earliest, end: addDays(paydays[0], -1), nextPayday: paydays[0], complete: false, partialStart: true, byPay: true });
+  if (earliest && earliest < paydays[0]) out.unshift({ start: earliest, end: addDays(paydays[0], -1), nextPayday: paydays[0], complete: true, partialStart: true, byPay: true });
   return out.reverse();
 }
 
@@ -581,4 +581,103 @@ export function safeToSpend({ left, recurring, txs, start, todayIso, nextPayday,
   const days = Math.max(1, daysBetween(todayIso, nextPayday));
   const free = Math.max(0, left - committed);
   return { still, committed, free, days, perWeek: Math.floor((free / days) * 7), perDay: Math.floor(free / days) };
+}
+
+// ---- the simple view: 5 groups and a weekly budget -------------------------
+export const GROUPS = ["Bills", "Food", "Transport", "Fun", "Other"];
+export const GROUP_ICON = { Bills: "🧾", Food: "🍔", Transport: "🚌", Fun: "🎉", Other: "📦" };
+const GROUP_OF = {
+  "Rent & housing": "Bills", "Bills & utilities": "Bills", "Phone & internet": "Bills", "Subscriptions": "Bills",
+  "Education loan": "Bills", "Wedding": "Bills", "Sent to India": "Bills", "Fees & interest": "Bills",
+  "Groceries": "Food", "Eating out": "Food", "Takeaways & delivery": "Food", "Coffee & snacks": "Food",
+  "Transport": "Transport", "Car & fuel": "Transport",
+  "Shopping": "Fun", "Clothes & beauty": "Fun", "Entertainment": "Fun", "Travel & holidays": "Fun", "Gifts & charity": "Fun",
+  "Health & fitness": "Other", "Cash": "Other", "Other": "Other",
+};
+/** Category to set when you sort something into a group. */
+export const GROUP_DEFAULT_CATEGORY = { Bills: "Bills & utilities", Food: "Groceries", Transport: "Transport", Fun: "Shopping", Other: "Other" };
+export const groupOfCategory = (c) => GROUP_OF[c] || "Other";
+/** Klarna / card payments from the bank are commitments, so they're Bills. */
+export const groupOf = (t) => (t.repaysAccount ? "Bills" : groupOfCategory(t.category));
+export const isFixed = (t) => groupOf(t) === "Bills";
+
+export function groupTotals(txs, start, end, withData) {
+  const out = Object.fromEntries(GROUPS.map((g) => [g, 0]));
+  for (const t of txs) {
+    if (t.date < start || t.date > end) continue;
+    const v = spendValue(t, withData);
+    if (v) out[groupOf(t)] += v;
+  }
+  return out;
+}
+
+/** Sunday that starts the week containing isoDay. */
+export const weekStart = (isoDay) => addDays(isoDay, -new Date(isoDay + "T00:00:00Z").getUTCDay());
+
+/**
+ * Weekly budget for a pay period. Fixed bills (rent, loan, phone, Klarna...)
+ * come off first, the rest is spread evenly by day. Overspending in earlier
+ * weeks is taken off the weeks still to come; underspending isn't carried
+ * forward (it's for the wedding pot).
+ */
+export function weeklyBudget({ txs, withData, period, todayIso, recurring = [], plans = [], avgIncome = 0, avgShares = null }) {
+  const start = period.start, end = period.end;
+  const periodDays = daysBetween(start, end) + 1;
+  const income = rangeSummary(txs, start, end, withData).income || avgIncome;
+  const fixedSoFar = txs.filter((t) => t.date >= start && t.date <= end && isFixed(t)).reduce((s, t) => s + spendValue(t, withData), 0);
+  const ref = todayIso >= start && todayIso <= end ? todayIso : (txs.find((t) => t.date >= start && t.date <= end)?.date || start);
+  const sts = period.nextPayday ? safeToSpend({ left: 0, recurring: recurring.filter((r) => groupOfCategory(r.category) === "Bills"), txs, start, todayIso: ref, nextPayday: period.nextPayday, plans }) : null;
+  const toCome = sts ? sts.still : [];
+  const fixedToCome = toCome.reduce((s, x) => s + x.pence, 0);
+  const spendable = income - fixedSoFar - fixedToCome;
+  const perDay = Math.max(0, spendable) / periodDays;
+
+  const flexIn = (a, b) => txs.filter((t) => t.date >= a && t.date <= b && !isFixed(t)).reduce((s, t) => s + spendValue(t, withData), 0);
+  const weeks = [];
+  for (let w = weekStart(start); w <= end; w = addDays(w, 7)) {
+    const a = w < start ? start : w;
+    const we = addDays(w, 6);
+    const b = we > end ? end : we;
+    const days = daysBetween(a, b) + 1;
+    weeks.push({ start: w, end: we, from: a, to: b, base: Math.round(perDay * days), spent: flexIn(a, b) });
+  }
+  const cur = weeks.findIndex((w) => ref >= w.from && ref <= w.to);
+  const idx = cur < 0 ? weeks.length - 1 : cur;
+  const over = weeks.slice(0, idx).reduce((s, w) => s + Math.max(0, w.spent - w.base), 0);
+  const remaining = weeks.length - idx;
+  const cut = Math.round(over / Math.max(1, remaining));
+  const week = weeks[idx];
+  const budget = Math.max(0, week.base - cut);
+  const flexSpent = flexIn(start, end);
+
+  // Split this week's budget by what you usually spend on each group.
+  const shares = avgShares || { Food: 0.45, Transport: 0.15, Fun: 0.3, Other: 0.1 };
+  const weekGroups = groupTotals(txs, week.from, week.to, withData);
+  const split = ["Food", "Transport", "Fun", "Other"].map((g) => ({ group: g, budget: Math.round(budget * (shares[g] || 0)), spent: weekGroups[g] }));
+
+  const prev = idx > 0 ? weeks[idx - 1] : null;
+  return {
+    income, fixedSoFar, fixedToCome, toCome, spendable, perDay,
+    week, weekIndex: idx, weeksTotal: weeks.length, budget, cut, spentThisWeek: week.spent, leftThisWeek: budget - week.spent,
+    left: spendable - flexSpent, // still free to spend until payday
+    daysToPayday: period.nextPayday ? Math.max(0, daysBetween(ref, period.nextPayday)) : null,
+    split,
+    lastWeek: prev ? { ...prev, leftover: prev.base - prev.spent } : null,
+  };
+}
+
+/** Usual share of flexible spending per group (Food, Transport, Fun, Other). */
+export function groupShares(txs, months, withData) {
+  if (!months.length) return null;
+  const tot = { Food: 0, Transport: 0, Fun: 0, Other: 0 };
+  const set = new Set(months);
+  for (const t of txs) {
+    if (!set.has(monthOf(t.date))) continue;
+    const g = groupOf(t);
+    if (g === "Bills") continue;
+    tot[g] += Math.max(0, spendValue(t, withData));
+  }
+  const sum = Object.values(tot).reduce((a, b) => a + b, 0);
+  if (sum <= 0) return null;
+  return Object.fromEntries(Object.entries(tot).map(([g, v]) => [g, v / sum]));
 }
