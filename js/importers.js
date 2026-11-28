@@ -213,6 +213,24 @@ const AMOUNT_AT_END = /(-|−)?\s?£?\s?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})\s*(CR|
 const NOT_A_TRANSACTION = /balance|minimum payment|credit limit|available|interest rate|apr\b|previous|total|statement|payment due|amount due|credit available|summary|page \d/i;
 const BALANCE_RE = /(new|statement|closing|current|outstanding|your)\s+balance\b[^0-9£-]*(-|−)?\s?£?\s?((?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2})\s*(CR)?/i;
 
+const DUE_RE = /(payment due|due date|pay by|due by|please pay by)/i;
+const MIN_RE = /minimum (?:payment|amount)[^0-9£]*£?\s?((?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2})/i;
+
+/** Payment due date and minimum payment from a card statement, if shown. */
+export function findDue(lines) {
+  let dueDate = null, minPayment = null;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!dueDate && DUE_RE.test(l)) {
+      const d = fullDates([l])[0] || fullDates([lines[i + 1] || ""])[0];
+      if (d) dueDate = d;
+    }
+    const m = minPayment === null && l.match(MIN_RE);
+    if (m) minPayment = parseAmount(m[1]);
+  }
+  return { dueDate, minPayment };
+}
+
 function fullDates(lines) {
   const out = [];
   const re = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[ ./-]?${MON}[ ,./-]*(\\d{4})\\b|\\b(\\d{1,2})/(\\d{1,2})/(\\d{4})\\b`, "gi");
@@ -231,7 +249,8 @@ function fullDates(lines) {
 export function readPdfStatement(lines, accountId, accounts) {
   const account = accounts.find((a) => a.id === accountId);
   if (account?.kind === "bank") return readBankPdf(lines, accountId);
-  const dates = fullDates(lines);
+  const due = findDue(lines);
+  const dates = fullDates(lines.filter((l) => !DUE_RE.test(l)));
   const statementDate = dates.at(-1) || new Date().toISOString().slice(0, 10);
   const [sy, sm] = statementDate.split("-").map(Number);
 
@@ -284,7 +303,7 @@ export function readPdfStatement(lines, accountId, accounts) {
   });
   return {
     source: "pdf", transactions, skipped: [], suggestedFlip: false, flipped: false, flexCount: 0,
-    balance, statementDate,
+    balance, statementDate, dueDate: due.dueDate, minPayment: due.minPayment,
   };
 }
 

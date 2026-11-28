@@ -74,19 +74,33 @@
         <p class="error" id="unlock-error" role="alert"></p>
         <button type="submit">Unlock</button>
       </form>
+      <div id="bio-unlock-box" hidden>
+        <hr>
+        <button type="button" id="bio-unlock" class="secondary" style="width:100%">🙂 Unlock with Face ID</button>
+      </div>
     </section>
 
     <section id="view-app" hidden>
       <!-- HOME: month view -->
       <div id="tab-home">
+        <div class="card reminder" id="home-reminder" hidden>
+          <div id="home-reminder-text"></div>
+          <button type="button" class="secondary" id="home-reminder-btn">➕ Add statements</button>
+        </div>
+
+        <div class="card due-card" id="home-due-card" hidden>
+          <h2>⏰ Payments coming up</h2>
+          <ul id="home-due" class="mini-list"></ul>
+        </div>
+
         <div class="month-switch">
-          <button type="button" class="icon-btn" id="m-prev" aria-label="Previous month">‹</button>
+          <button type="button" class="icon-btn" id="m-prev" aria-label="Previous pay period">‹</button>
           <div class="month-label"><div id="home-title">This month</div><small id="home-sub"></small></div>
-          <button type="button" class="icon-btn" id="m-next" aria-label="Next month">›</button>
+          <button type="button" class="icon-btn" id="m-next" aria-label="Next pay period">›</button>
         </div>
 
         <div class="card glow">
-          <div class="eyebrow">You kept</div>
+          <div class="eyebrow" id="home-eyebrow">Left until payday</div>
           <div class="big-number" id="home-left">£0</div>
           <div class="rate-row"><span class="chip" id="home-rate">—</span><span class="muted small" id="home-vs"></span></div>
           <div class="stats two">
@@ -94,6 +108,18 @@
             <div class="stat"><div class="stat-label">Went out</div><div class="stat-value" id="home-spent">£0</div></div>
           </div>
           <p class="muted small" id="home-note"></p>
+        </div>
+
+        <div class="card" id="fun-card">
+          <div class="card-head"><h2>🎉 Fun money this week</h2><span class="muted small" id="fun-week"></span></div>
+          <div class="your-number" id="fun-left">£0</div>
+          <div class="meter big" id="fun-meter"><span></span></div>
+          <p class="muted small" id="fun-text"></p>
+          <details id="fun-edit">
+            <summary>Change weekly limit</summary>
+            <label>Weekly fun money (£) <input type="number" id="fun-limit" min="0" step="5" inputmode="decimal"></label>
+            <button type="button" id="fun-save">Save limit</button>
+          </details>
         </div>
 
         <div class="card">
@@ -104,8 +130,9 @@
         </div>
 
         <div class="card">
-          <h2>Biggest places</h2>
-          <ul id="home-merchants" class="tx-list"></ul>
+          <h2>💧 Top leaks</h2>
+          <p class="muted small">Non-essential places where money quietly adds up, with what they'd cost over a year at this rate.</p>
+          <ul id="home-leaks" class="tx-list"></ul>
         </div>
 
         <div class="card" id="home-unknown-card" hidden>
@@ -117,13 +144,13 @@
         </div>
 
         <div class="card" id="home-budgets-card" hidden>
-          <h2>Budgets this month</h2>
+          <h2>Budgets this pay period</h2>
           <div id="home-budgets"></div>
         </div>
 
         <div class="card">
-          <h2>Last 12 months</h2>
-          <p class="muted small">What you kept each month. Tap a bar to open that month.</p>
+          <h2 id="trend-title">Last 12 pay periods</h2>
+          <p class="muted small">What you kept each time. Tap a bar to open it.</p>
           <div class="trend" id="home-trend"></div>
         </div>
 
@@ -214,11 +241,22 @@
           </div>
           <hr>
           <div class="goal-row">
+            <div class="hero-top"><span class="hero-icon">🛟</span><span>Emergency fund</span></div>
+            <div id="emerg-body"></div>
+            <details id="emerg-edit">
+              <summary>Already saved some?</summary>
+              <label>Emergency savings you already have (£) <input type="number" id="emerg-saved" min="0" step="50" inputmode="decimal"></label>
+              <button type="button" id="emerg-save">Save</button>
+            </details>
+          </div>
+          <hr>
+          <div class="goal-row">
             <div class="hero-top"><span class="hero-icon">🎓</span><span>Education loan</span></div>
             <div id="loan-body"></div>
             <details id="loan-edit">
               <summary>Loan details</summary>
-              <label>Amount still owed (₹) <input type="number" id="loan-balance" min="0" step="1000" inputmode="decimal"></label>
+              <p class="muted small">Enter the amount owed once. After that the app takes off your loan payments as they appear in your statements.</p>
+              <label>Amount still owed today (₹) <input type="number" id="loan-balance" min="0" step="1000" inputmode="decimal"></label>
               <label>Interest rate (% a year) <input type="number" id="loan-rate" min="0" max="40" step="0.05" inputmode="decimal"></label>
               <label>Rupees per £1 <input type="number" id="loan-fx" min="1" step="0.1" inputmode="decimal"></label>
               <button type="button" id="loan-save">Save loan details</button>
@@ -287,6 +325,19 @@
           <select id="bg-lock"></select></label>
         <span class="ok" id="lock-saved"></span>
 
+        <h2>Face ID</h2>
+        <div id="bio-off">
+          <p class="muted small">Unlock with your face instead of typing the password. Your password still works, and your data stays encrypted. Needs iOS 18 or later.</p>
+          <label>Your password (needed once to turn it on)
+            <input type="password" id="bio-pw" autocomplete="current-password"></label>
+          <button type="button" id="bio-on">Turn on Face ID</button>
+        </div>
+        <div id="bio-on-box" hidden>
+          <p>✓ Face ID is on for this phone.</p>
+          <button type="button" class="danger-link" id="bio-off-btn">Turn off Face ID</button>
+        </div>
+        <p class="error" id="bio-error" role="alert"></p>
+
         <h2>Backup</h2>
         <p>Save an encrypted copy to Files or iCloud Drive. It's useless without your password. Do this after each import, because if you delete the app or lose your phone, the backup is the only copy.</p>
         <button type="button" id="backup-btn">Save encrypted backup</button>
@@ -307,7 +358,7 @@
       </div>
 
       <nav class="tabbar" aria-label="Sections">
-        <button data-tab="home" class="tab active"><span class="ti">📅</span>Months</button>
+        <button data-tab="home" class="tab active"><span class="ti">🏠</span>Home</button>
         <button data-tab="advice" class="tab"><span class="ti">🧭</span>Plan</button>
         <button data-tab="import" class="tab"><span class="ti">➕</span>Add</button>
         <button data-tab="tx" class="tab"><span class="ti">📋</span>Spending</button>

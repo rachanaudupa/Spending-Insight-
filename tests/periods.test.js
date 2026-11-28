@@ -1,0 +1,70 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { detectPaydays, payPeriods, rangeSummary, dueDates, findLeaks, weekFun, subscriptionFlags, loanNow } from "../js/insights.js";
+
+const tx = (date, pence, kind, category = "Other", extra = {}) => ({ date, pence, kind, category, description: extra.description || category, accountId: "lloyds", ...extra });
+const withData = new Set(["lloyds", "monzo"]);
+
+test("pay periods run from payday to the day before the next one", () => {
+  const txs = [
+    tx("2026-09-26", 200000, "income", "Other", { description: "ACME SALARY" }),
+    tx("2026-10-01", -3000, "spend", "Eating out"),
+    tx("2026-10-24", 200000, "income", "Other", { description: "ACME SALARY" }), // early (weekend)
+    tx("2026-10-25", -5000, "spend", "Groceries"),
+    tx("2026-11-10", 1500, "income", "Other", { description: "VINTED" }),
+    tx("2026-11-12", -2000, "spend", "Shopping"),
+  ].reverse();
+  assert.deepEqual(detectPaydays(txs), ["2026-09-26", "2026-10-24"]);
+  const ps = payPeriods(txs, "2026-11-15");
+  assert.equal(ps[0].start, "2026-10-24");
+  assert.equal(ps[0].end, "2026-11-23");
+  assert.equal(ps[0].nextPayday, "2026-11-24");
+  assert.equal(ps[0].complete, false);
+  assert.equal(ps[1].end, "2026-10-23");
+  const s = rangeSummary(txs, ps[0].start, ps[0].end, withData);
+  assert.equal(s.income, 201500);
+});
+
+test("no salary found: falls back to months", () => {
+  const ps = payPeriods([tx("2026-11-03", -500, "spend", "Groceries")], "2026-11-10");
+  assert.equal(ps[0].start, "2026-11-01");
+  assert.equal(ps[0].byPay, false);
+});
+
+test("due dates: from the statement, otherwise a month after the last payment", () => {
+  const txs = [tx("2026-11-03", -23081, "repayment", "Other", { repaysAccount: "klarna" })];
+  const d = dueDates(txs, { "capital-one": { pence: 123456, dueDate: "2026-12-10", minPayment: 2500 } }, "2026-11-28");
+  assert.deepEqual(d.map((x) => [x.account, x.date]), [["klarna", "2026-12-03"], ["capital-one", "2026-12-10"]]);
+});
+
+test("leaks favour small frequent spends; fun week is Monday to Sunday", () => {
+  const txs = [1, 3, 5, 7].map((d) => tx(`2026-11-0${d}`, -450, "spend", "Coffee & snacks", { description: "COSTA COFFEE" }));
+  txs.push(tx("2026-11-04", -1500, "spend", "Shopping", { description: "ZARA" }));
+  txs.push(tx("2026-11-04", -90000, "spend", "Rent & housing", { description: "ZEDIA" }));
+  const leaks = findLeaks(txs, "2026-11-01", "2026-11-30", withData);
+  assert.equal(leaks[0].name, "COSTA COFFEE");
+  assert.ok(!leaks.some((l) => l.name === "ZEDIA"));
+  const w = weekFun(txs, "2026-11-04", withData); // Wed
+  assert.equal(w.monday, "2026-11-02");
+  assert.equal(w.spent, 450 * 3 + 1500);
+});
+
+test("subscriptions get reasons to check them", () => {
+  const rec = [
+    { key: "netflix", name: "NETFLIX", category: "Subscriptions", period: "monthly", amount: 1099, perMonth: 1099, perYear: 13188 },
+    { key: "disney", name: "DISNEY PLUS", category: "Subscriptions", period: "monthly", amount: 499, perMonth: 499, perYear: 5988 },
+  ];
+  const txs = [tx("2026-09-01", -999, "spend", "Subscriptions", { description: "NETFLIX" }), tx("2026-10-01", -1099, "spend", "Subscriptions", { description: "NETFLIX" })];
+  const f = subscriptionFlags(rec, txs, { disney: true });
+  assert.ok(f[0].reasons.includes("price went up"));
+  assert.ok(f[0].reasons.some((r) => r.includes("2 streaming")));
+  assert.equal(f[1].kept, true);
+});
+
+test("loan balance goes down with payments after it was entered", () => {
+  const loan = { balanceInr: 1_650_000, inrPerGbp: 110, ratePct: 0, asOf: "2026-11-27" };
+  const txs = [tx("2026-12-05", -40000, "spend", "Education loan"), tx("2026-11-05", -40000, "spend", "Education loan")];
+  const n = loanNow(loan, txs, "2026-12-10");
+  assert.equal(n.payments, 1);
+  assert.equal(n.inr, 1_650_000 - 44_000);
+});

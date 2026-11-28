@@ -1,7 +1,7 @@
 // The unlocked session. Holds the decrypted data in memory only.
 import {
   createVault, openVault, encryptData, rewrapVault, validateRecord,
-  DEFAULT_ITERATIONS,
+  wrapWithSecret, openWithSecret, DEFAULT_ITERATIONS,
 } from "./crypto.js";
 
 export const SCHEMA_VERSION = 1;
@@ -31,6 +31,8 @@ function freshData() {
     categoryRules: {},
     loan: defaultLoan(),
     balances: {},
+    emergency: { saved: 0 },
+    subsKept: {},
   };
 }
 
@@ -51,6 +53,10 @@ function migrate(data) {
   data.categoryRules ??= {};
   data.loan ??= defaultLoan();
   data.balances ??= {};
+  data.loan.asOf ??= "2026-11-27"; // the ₹16.5 lakh figure was given then
+  data.emergency ??= { saved: 0 };
+  data.subsKept ??= {};
+  data.settings.funWeekly ??= null;
   data.schemaVersion = SCHEMA_VERSION;
   return data;
 }
@@ -83,6 +89,33 @@ export class Vault {
     Object.assign(this, { record, dataKey, data: migrate(data) });
   }
 
+  /** Face ID details stored next to the vault (not secret), or null. */
+  async bioInfo() {
+    const r = await this.store.get();
+    return r?.bio ? { credId: r.bio.credId, prfSalt: r.bio.prfSalt } : null;
+  }
+
+  async unlockWithSecret(secret) {
+    const record = await this.store.get();
+    if (!record) throw new Error("No vault on this device yet.");
+    const { dataKey, data } = await openWithSecret(record, secret);
+    Object.assign(this, { record, dataKey, data: migrate(data) });
+  }
+
+  async enableBio(password, { credId, prfSalt, secret }) {
+    this.#requireUnlocked();
+    const wrap = await wrapWithSecret(this.record, password, secret);
+    this.record = { ...this.record, bio: { credId, prfSalt, ...wrap } };
+    await this.save();
+  }
+
+  async disableBio() {
+    this.#requireUnlocked();
+    const { bio, ...rest } = this.record;
+    this.record = rest;
+    await this.save();
+  }
+
   lock() {
     this.record = null;
     this.dataKey = null;
@@ -113,7 +146,8 @@ export class Vault {
   /** The encrypted backup: the exact stored record. Useless without the password. */
   backupJson() {
     this.#requireUnlocked();
-    return JSON.stringify({ ...this.record, exportedAt: new Date().toISOString() });
+    const { bio, ...rest } = this.record;
+    return JSON.stringify({ ...rest, exportedAt: new Date().toISOString() });
   }
 
   /** Replace this device's vault with a backup, after proving the password opens it. */
@@ -121,6 +155,7 @@ export class Vault {
     let record;
     try { record = JSON.parse(json); } catch { throw new Error("That file isn't a Spending Insights backup."); }
     delete record.exportedAt;
+    delete record.bio;
     validateRecord(record);
     const { dataKey, data } = await openVault(record, password);
     await this.store.put(record);

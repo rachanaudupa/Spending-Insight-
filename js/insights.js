@@ -323,3 +323,171 @@ export function buildPlan({ txs, withData, avg, recurring, balances, loan, goal,
     goal: gs,
   };
 }
+
+// ---- pay periods (payday to payday) --------------------------------------
+const addDays = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * DAY).toISOString().slice(0, 10);
+function addMonthSameDay(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+/**
+ * Salary days: the biggest money-in to a bank account in each month, if it's
+ * at least £500. Returns dates, oldest first.
+ */
+export function detectPaydays(txs) {
+  const cands = txs.filter((t) => t.kind === "income" && t.pence >= 50_000).sort((a, b) => (a.date < b.date ? -1 : 1));
+  if (!cands.length) return [];
+  const amounts = cands.map((t) => t.pence).sort((a, b) => a - b);
+  const median = amounts[Math.floor(amounts.length / 2)];
+  const out = [];
+  for (const t of cands) {
+    if (t.pence < median * 0.6) continue;
+    // Two big payments within ~3 weeks are the same pay period.
+    if (out.length && toDay(t.date) - toDay(out.at(-1)) < 20) continue;
+    out.push(t.date);
+  }
+  return out;
+}
+
+/**
+ * Pay periods, newest first: { start, end (inclusive), current, complete, label }.
+ * Falls back to calendar months when no salary is found.
+ */
+export function payPeriods(txs, todayIso) {
+  const paydays = detectPaydays(txs);
+  const latest = txs.reduce((m, t) => (t.date > m ? t.date : m), "");
+  if (!paydays.length) {
+    return monthsWithData(txs).map((m) => ({
+      start: m.month + "-01", end: lastDayOfMonth(m.month), complete: m.complete, byPay: false,
+    }));
+  }
+  const out = [];
+  for (let i = 0; i < paydays.length; i++) {
+    const start = paydays[i];
+    const next = paydays[i + 1] || addMonthSameDay(start);
+    out.push({ start, end: addDays(next, -1), nextPayday: next, predicted: !paydays[i + 1], complete: Boolean(paydays[i + 1]) || latest >= addDays(next, -1), byPay: true });
+  }
+  // Spending before the first payday gets its own (partial) period.
+  const earliest = txs.reduce((m, t) => (!m || t.date < m ? t.date : m), "");
+  if (earliest && earliest < paydays[0]) out.unshift({ start: earliest, end: addDays(paydays[0], -1), nextPayday: paydays[0], complete: false, partialStart: true, byPay: true });
+  return out.reverse();
+}
+
+export function rangeSummary(txs, start, end, withData) {
+  const byCat = {};
+  let spent = 0, income = 0;
+  for (const t of txs) {
+    if (t.date < start || t.date > end) continue;
+    if (t.kind === "income") income += t.pence;
+    const v = spendValue(t, withData);
+    if (!v) continue;
+    spent += v;
+    byCat[t.category || "Other"] = (byCat[t.category || "Other"] || 0) + v;
+  }
+  return { start, end, spent, income, byCat };
+}
+
+export function rangeMerchants(txs, start, end, withData, filter = () => true) {
+  const groups = new Map();
+  for (const t of txs) {
+    if (t.date < start || t.date > end || !filter(t)) continue;
+    const v = spendValue(t, withData);
+    if (v <= 0) continue;
+    const key = merchantKey(t.description) || t.description;
+    const g = groups.get(key) || { name: t.description, category: t.category, total: 0, count: 0 };
+    g.total += v; g.count++;
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => b.total - a.total);
+}
+
+/**
+ * Leaks: non-essential places where money quietly adds up. Small, frequent
+ * spends score higher than one-off big buys. perYear is at this rate.
+ */
+export function findLeaks(txs, start, end, withData, limit = 5) {
+  const days = Math.max(1, toDay(end) - toDay(start) + 1);
+  return rangeMerchants(txs, start, end, withData, (t) => bucketOf(t.category) === "Lifestyle" && t.category !== "Other")
+    .map((m) => ({ ...m, perYear: Math.round((m.total / days) * 365), frequent: m.count >= 3, score: m.total * (m.count >= 3 ? 1.5 : m.count === 1 ? 0.6 : 1) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}
+
+/** Fun (lifestyle) money spent in the Monday–Sunday week containing isoDay. */
+export function weekFun(txs, isoDay, withData) {
+  const d = new Date(isoDay + "T00:00:00Z");
+  const monday = addDays(isoDay, -((d.getUTCDay() + 6) % 7));
+  const sunday = addDays(monday, 6);
+  let spent = 0;
+  for (const t of txs) {
+    if (t.date < monday || t.date > sunday) continue;
+    if (bucketOf(t.category) !== "Lifestyle") continue;
+    spent += spendValue(t, withData);
+  }
+  return { monday, sunday, spent };
+}
+
+/** Next payment dates for credit accounts. */
+export function dueDates(txs, balances, todayIso) {
+  const out = [];
+  for (const acct of ["capital-one", "monzo-flex", "klarna"]) {
+    const bal = balances?.[acct];
+    if (bal?.dueDate && bal.dueDate >= todayIso) {
+      out.push({ account: acct, date: bal.dueDate, amount: bal.minPayment ?? null, full: bal.pence ?? null, source: "statement" });
+      continue;
+    }
+    // Otherwise: from the repayments seen in bank statements, a month on from the last.
+    const pays = txs.filter((t) => t.repaysAccount === acct && t.pence < 0).sort((a, b) => (a.date < b.date ? 1 : -1));
+    if (!pays.length) continue;
+    let next = addMonthSameDay(pays[0].date);
+    while (next < todayIso) next = addMonthSameDay(next);
+    out.push({ account: acct, date: next, amount: -pays[0].pence, source: "pattern" });
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+/** Days from a to b. */
+export const daysBetween = (a, b) => Math.round(toDay(b) - toDay(a));
+
+/**
+ * Subscriptions worth checking, with a reason for each.
+ */
+const STREAMING = /netflix|disney|prime video|amazon prime|now ?tv|paramount|britbox|apple ?tv|youtube premium|spotify|deezer|apple music|audible/i;
+export function subscriptionFlags(recurring, txs, kept = {}) {
+  const subs = recurring.filter((r) => ["Subscriptions", "Entertainment", "Health & fitness", "Phone & internet", "Other", "Shopping"].includes(r.category) || STREAMING.test(r.name));
+  const streaming = subs.filter((r) => STREAMING.test(r.name));
+  return subs.map((r) => {
+    const reasons = [];
+    const charges = txs.filter((t) => merchantKey(t.description) === r.key && t.pence < 0).sort((a, b) => (a.date < b.date ? -1 : 1));
+    if (charges.length >= 2 && -charges.at(-1).pence > -charges[0].pence * 1.05 + 50) reasons.push("price went up");
+    if (streaming.length >= 2 && STREAMING.test(r.name)) reasons.push(`one of ${streaming.length} streaming services`);
+    if (/gym|fitness/i.test(r.name)) reasons.push("gyms are the most-forgotten subscription");
+    if (r.period === "yearly") reasons.push("yearly: easy to forget it renews");
+    if (r.amount <= 1500 && !reasons.length) reasons.push("small and easy to forget");
+    return { ...r, reasons, kept: Boolean(kept[r.key]) };
+  }).sort((a, b) => b.perYear - a.perYear);
+}
+
+/**
+ * Loan estimate: balance entered once, then reduced by the education loan
+ * payments in later statements (with interest added if a rate is known).
+ */
+export function loanNow(loan, txs, todayIso) {
+  if (!loan?.balanceInr || !loan.inrPerGbp) return null;
+  const since = loan.asOf || "0000-00-00";
+  const pays = txs.filter((t) => t.category === "Education loan" && t.pence < 0 && t.date > since);
+  const paidGbp = pays.reduce((s, t) => s - t.pence, 0); // pence
+  const months = since === "0000-00-00" ? 0 : Math.max(0, monthsBetween(since, todayIso));
+  const r = (loan.ratePct || 0) / 100 / 12;
+  const startGbp = (loan.balanceInr / loan.inrPerGbp) * 100;
+  const nowGbp = Math.max(0, startGbp * Math.pow(1 + r, months) - paidGbp);
+  return { pence: Math.round(nowGbp), inr: Math.round((nowGbp / 100) * loan.inrPerGbp), paidSince: paidGbp, payments: pays.length };
+}
+
+export function addMonths(iso, n) {
+  let d = iso;
+  for (let i = 0; i < n; i++) d = addMonthSameDay(d);
+  return d;
+}

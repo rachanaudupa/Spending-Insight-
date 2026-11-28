@@ -146,3 +146,44 @@ export function validateRecord(record) {
     throw new VaultFormatError("The backup file has unsafe settings.");
   }
 }
+
+// ---- Face ID / Touch ID (passkey) unlock -----------------------------------
+// A passkey on the phone produces a secret (WebAuthn "PRF") only after Face ID.
+// That secret locks a second copy of the data key. The password still works.
+
+async function secretKey(secret, salt) {
+  const base = await subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
+  return subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt, info: enc.encode(`${FORMAT}/bio-key`) },
+    base, { name: "AES-GCM", length: 256 }, false, ["wrapKey", "unwrapKey"],
+  );
+}
+
+/** Lock a copy of the data key with a passkey secret. Needs the password once. */
+export async function wrapWithSecret(record, password, secret) {
+  checkFormat(record);
+  const extractable = await unwrapDataKey(record, password, true);
+  const salt = randomBytes(16), iv = randomBytes(12);
+  const kek = await secretKey(secret, salt);
+  const wrapped = await subtle.wrapKey("raw", extractable, kek, { name: "AES-GCM", iv, additionalData: aad("bio") });
+  return { salt: b64.encode(salt), iv: b64.encode(iv), wrapped: b64.encode(wrapped) };
+}
+
+export class BioFailed extends Error {}
+
+/** Open the vault with a passkey secret. */
+export async function openWithSecret(record, secret) {
+  checkFormat(record);
+  const bio = record.bio;
+  if (!bio) throw new BioFailed("Face ID isn't set up.");
+  const kek = await secretKey(secret, b64.decode(bio.salt));
+  let dataKey;
+  try {
+    dataKey = await subtle.unwrapKey("raw", b64.decode(bio.wrapped), kek,
+      { name: "AES-GCM", iv: b64.decode(bio.iv), additionalData: aad("bio") },
+      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  } catch {
+    throw new BioFailed("Face ID didn't unlock it. Use your password.");
+  }
+  return { dataKey, data: await decryptData(dataKey, record.data) };
+}

@@ -4,11 +4,13 @@ import { idbStore, requestPersistence } from "./store.js";
 import { WrongPassword } from "./crypto.js";
 import { readStatement, readPdfStatement, mergeTransactions, layoutPreview } from "./importers.js";
 import { pdfToLines } from "./pdf.js";
+import { bioAvailable, createBio, bioSecret } from "./bio.js";
 import { classifyAll, countsAsSpending } from "./transfers.js";
 import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categories.js";
 import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
+  payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -114,26 +116,56 @@ function catBars(target, entries, total, limit = Infinity) {
   }));
 }
 
-let selectedMonth = null;
+let selectedStart = null;
 const BUCKET_COLOR = { Essentials: "var(--c1)", Lifestyle: "var(--c2)", Commitments: "var(--c3)" };
 const BUCKET_NOTE = { Essentials: "rent, bills, food, travel", Lifestyle: "eating out, shopping, fun", Commitments: "loan, India, wedding, fees" };
 const signed0 = (p) => (p < 0 ? "-" : "") + gbp0(p);
+const shortDate = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const dayName = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+
+function periodLabel(p) {
+  if (!p.byPay) return monthName(p.start.slice(0, 7));
+  return `${shortDate(p.start)} – ${shortDate(p.end)}`;
+}
 
 function renderHome() {
   const txs = vault.data.transactions;
   const withData = accountsWithData();
-  const months = monthsWithData(txs); // newest first
-  if (!selectedMonth || !months.some((m) => m.month === selectedMonth)) selectedMonth = months[0]?.month ?? new Date().toISOString().slice(0, 7);
-  const idx = months.findIndex((m) => m.month === selectedMonth);
-  $("m-prev").disabled = idx < 0 || idx >= months.length - 1;
+  const today = todayIso();
+  const periods = payPeriods(txs, today); // newest first
+  if (!selectedStart || !periods.some((p) => p.start === selectedStart)) selectedStart = periods[0]?.start ?? null;
+  const idx = periods.findIndex((p) => p.start === selectedStart);
+  const p = periods[idx];
+  $("m-prev").disabled = idx < 0 || idx >= periods.length - 1;
   $("m-next").disabled = idx <= 0;
-  const month = selectedMonth;
-  const info = months[idx];
-  const sum = monthSummary(txs, month, withData);
-  const kept = sum.income - sum.spent;
 
-  $("home-title").textContent = txs.length ? monthName(month) : "This month";
-  $("home-sub").textContent = !txs.length ? "" : info && !info.complete ? "so far this month" : `${idx + 1} of ${months.length} months`;
+  renderReminder(txs, today);
+  renderDue(txs, today);
+
+  if (!p) {
+    $("home-title").textContent = "This month";
+    $("home-sub").textContent = "";
+    $("home-eyebrow").textContent = "Left until payday";
+    for (const id of ["home-left", "home-income", "home-spent"]) $(id).textContent = "£0";
+    $("home-rate").className = "chip neutral"; $("home-rate").textContent = "—";
+    $("home-vs").textContent = "";
+    $("home-note").textContent = "Tap ➕ Add below to add your first statement.";
+    for (const id of ["home-stack", "home-legend", "home-cats", "home-leaks"]) $(id).replaceChildren();
+    $("home-unknown-card").hidden = true; $("home-budgets-card").hidden = true;
+    renderFun(txs, withData, today);
+    renderTrend(txs, withData, periods);
+    renderAccounts(txs);
+    return;
+  }
+
+  const sum = rangeSummary(txs, p.start, p.end, withData);
+  const kept = sum.income - sum.spent;
+  const current = idx === 0 && !p.complete;
+  $("home-title").textContent = periodLabel(p);
+  $("home-sub").textContent = p.byPay
+    ? (current ? (p.nextPayday ? `next payday ${p.predicted ? "around " : ""}${dayName(p.nextPayday)}` : "this pay period") : p.partialStart ? "before your first payday" : "pay period")
+    : (p.complete ? "month" : "month so far");
+  $("home-eyebrow").textContent = current ? (p.byPay ? "Left until payday" : "Left this month") : "You kept";
   $("home-left").textContent = signed0(kept);
   $("home-left").classList.toggle("neg", kept < 0);
   $("home-income").textContent = gbp0(sum.income);
@@ -141,27 +173,31 @@ function renderHome() {
 
   const rate = $("home-rate");
   if (sum.income > 0) {
-    const pct = Math.round((kept / sum.income) * 100);
-    rate.className = "chip " + (pct >= 20 ? "good" : pct < 0 ? "bad" : "neutral");
-    rate.textContent = `${pct}% of income kept`;
-  } else { rate.className = "chip neutral"; rate.textContent = txs.length ? "No income found this month" : "—"; }
+    const pc = Math.round((kept / sum.income) * 100);
+    rate.className = "chip " + (pc >= 20 ? "good" : pc < 0 ? "bad" : "neutral");
+    rate.textContent = `${pc}% of income ${current ? "left" : "kept"}`;
+  } else { rate.className = "chip neutral"; rate.textContent = "No pay found in this period"; }
 
-  // Compare with the other complete months.
-  const others = months.filter((m) => m.complete && m.month !== month).map((m) => monthSummary(txs, m.month, withData));
-  if (others.length && txs.length) {
-    const usual = others.reduce((s, o) => s + (o.income - o.spent), 0) / others.length;
+  const others = periods.filter((q) => q.complete && q.start !== p.start).map((q) => rangeSummary(txs, q.start, q.end, withData));
+  if (current && p.byPay && p.nextPayday) {
+    const lastData = txs[0]?.date || today;
+    const from = lastData > today ? lastData : today;
+    const daysLeft = Math.max(1, daysBetween(from, p.nextPayday));
+    $("home-vs").textContent = kept > 0 ? `about ${gbp0(kept / daysLeft)} a day for ${daysLeft} day${daysLeft === 1 ? "" : "s"}` : "";
+  } else if (others.length) {
+    const usual = others.reduce((s2, o) => s2 + (o.income - o.spent), 0) / others.length;
     const diff = Math.round(kept - usual);
     $("home-vs").textContent = Math.abs(diff) < 1000 ? "about your usual" : `${gbp0(diff)} ${diff > 0 ? "more" : "less"} than your usual`;
   } else $("home-vs").textContent = "";
-  $("home-note").textContent = txs.length
-    ? "Moving money between your own accounts and paying off cards aren't counted, so nothing is counted twice."
-    : "Tap ➕ Add below to add your first statement.";
+  $("home-note").textContent = current && txs[0] && daysBetween(txs[0].date, today) > 3
+    ? `Based on statements up to ${fmtDate(txs[0].date)}. Moving money between your own accounts and paying off cards aren't counted twice.`
+    : "Moving money between your own accounts and paying off cards aren't counted, so nothing is counted twice.";
 
   // Essentials / Lifestyle / Commitments
   const b = buckets(sum.byCat);
-  const total = Object.values(b).reduce((s, v) => s + v, 0);
+  const total = Object.values(b).reduce((s2, v) => s2 + v, 0);
   $("home-stack").replaceChildren(...Object.entries(b).filter(([, v]) => v > 0).map(([k, v]) => {
-    const s = el("span"); s.style.flex = String(v); s.style.background = BUCKET_COLOR[k]; s.title = `${k}: ${gbp0(v)}`; return s;
+    const sp = el("span"); sp.style.flex = String(v); sp.style.background = BUCKET_COLOR[k]; sp.title = `${k}: ${gbp0(v)}`; return sp;
   }));
   $("home-stack").setAttribute("aria-label", Object.entries(b).map(([k, v]) => `${k} ${gbp0(v)}`).join(", "));
   $("home-legend").replaceChildren(...Object.entries(b).map(([k, v]) => {
@@ -173,40 +209,114 @@ function renderHome() {
   const cats = Object.entries(sum.byCat).filter(([, v]) => v > 0).sort((a, b2) => b2[1] - a[1]);
   catBars($("home-cats"), cats, sum.spent, 6);
 
-  // Biggest places
-  const top = topMerchants(txs, [month], withData, 6);
-  $("home-merchants").replaceChildren(...(top.length ? top.map((m) => {
+  // Leaks
+  const leaks = findLeaks(txs, p.start, p.end, withData, 5);
+  $("home-leaks").replaceChildren(...(leaks.length ? leaks.map((m) => {
     const li = el("li");
     const main = el("div", "tx-main");
-    main.append(el("div", "tx-desc", m.name), el("div", "tx-meta", `${m.category || "Other"} · ${m.count} payment${m.count === 1 ? "" : "s"}`));
-    li.append(el("div", "tx-icon", icon(m.category)), main, el("div", "tx-amt", gbp0(m.total)));
+    main.append(el("div", "tx-desc", m.name), el("div", "tx-meta", `${m.count}× · ${m.category}` + (m.frequent ? " · adds up fast" : "")));
+    const amt = el("div", "tx-amt", gbp0(m.total));
+    amt.append(el("div", "tx-meta", `≈ ${gbp0(m.perYear)}/yr`));
+    li.append(el("div", "tx-icon", icon(m.category)), main, amt);
     return li;
-  }) : [el("li", "muted small", "Nothing spent this month yet.")]));
+  }) : [el("li", "muted small", "No leaks found in this period. Nice.")]));
 
-  renderUnknown(txs, withData, month, sum);
-  renderHomeBudgets(sum, month);
-  renderTrend(txs, withData, months);
+  renderUnknown(txs, withData, p, sum);
+  renderHomeBudgets(sum, p, today);
+  renderFun(txs, withData, today);
+  renderTrend(txs, withData, periods);
+  renderAccounts(txs);
+}
 
+function renderAccounts(txs) {
   $("account-list").replaceChildren(...vault.data.accounts.map((a) => {
     const mine = txs.filter((t) => t.accountId === a.id);
     const li = el("li");
     const name = el("span", "", a.name + " ");
     name.append(el("small", "", a.kind === "bank" ? "bank" : "credit"));
-    li.append(name, el("small", "", mine.length ? `${mine.length} · up to ${fmtDate(mine[0].date)}` : "no statement yet"));
+    li.append(name, el("small", "", mine.length ? `${mine.length} · up to ${fmtDate(mine[0].date)}` : a.id === "klarna" ? "payments seen in Lloyds" : "no statement yet"));
     return li;
   }));
   const n = txs.length;
   $("tx-count").textContent = `${n} transaction${n === 1 ? "" : "s"} stored.`;
 }
 
-function renderUnknown(txs, withData, month, sum) {
+// Monthly nudge to add fresh statements.
+function renderReminder(txs, today) {
+  const box = $("home-reminder");
+  if (!txs.length) { box.hidden = true; return; }
+  const lastImport = txs.reduce((m, t) => (t.importedAt && t.importedAt > m ? t.importedAt : m), "").slice(0, 10) || txs[0].date;
+  const sinceImport = daysBetween(lastImport, today);
+  const sinceData = daysBetween(txs[0].date, today);
+  const missing = vault.data.accounts.filter((a) => a.id !== "klarna" && !txs.some((t) => t.accountId === a.id)).map((a) => a.name);
+  const msgs = [];
+  if (sinceImport >= 28 || sinceData >= 35) msgs.push(`📬 Time for this month's statements. Your newest data is from ${fmtDate(txs[0].date)}. Add Monzo, Lloyds and Capital One to keep your numbers right.`);
+  if (missing.length) msgs.push(`Still missing: ${missing.join(", ")}.`);
+  box.hidden = !msgs.length;
+  $("home-reminder-text").textContent = msgs.join(" ");
+}
+$("home-reminder-btn").addEventListener("click", () => switchTab("import"));
+
+function renderDue(txs, today) {
+  const due = dueDates(txs, vault.data.balances, today).filter((d) => daysBetween(today, d.date) <= 21);
+  $("home-due-card").hidden = !due.length;
+  $("home-due").replaceChildren(...due.map((d) => {
+    const n = daysBetween(today, d.date);
+    const when = n <= 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`;
+    const li = el("li");
+    if (n <= 3) li.className = "urgent";
+    const left = el("span", "", `${accountName(d.account)} · ${dayName(d.date)} (${when})`);
+    const amt = d.source === "statement"
+      ? (d.full ? `${gbp(d.full)} in full` : d.amount ? `min ${gbp(d.amount)}` : "")
+      : d.amount ? `≈ ${gbp(d.amount)}` : "";
+    li.append(left, el("span", "", amt));
+    return li;
+  }));
+}
+
+function funLimit() {
+  const set = vault.data.settings.funWeekly;
+  if (set) return { pence: set, auto: false };
+  const txs = vault.data.transactions;
+  if (!txs.length) return { pence: 7500, auto: true };
+  const avg = averages(txs, accountsWithData());
+  // Wedding first: about 15% of take-home a month for fun, as a weekly amount.
+  return { pence: Math.max(2500, Math.round((avg.income * 0.15 * 12) / 52 / 500) * 500), auto: true };
+}
+
+function renderFun(txs, withData, today) {
+  const lim = funLimit();
+  const latest = txs[0]?.date;
+  const day = latest && daysBetween(latest, today) > 6 ? latest : today;
+  const w = weekFun(txs, day, withData);
+  const left = lim.pence - w.spent;
+  $("fun-week").textContent = `${shortDate(w.monday)} – ${shortDate(w.sunday)}`;
+  $("fun-left").replaceChildren((left < 0 ? "-" : "") + gbp0(left) + " ", el("small", "", left < 0 ? "over" : `left of ${gbp0(lim.pence)}`));
+  $("fun-left").classList.toggle("neg", left < 0);
+  const m = $("fun-meter");
+  m.className = "meter big" + (left < 0 ? " lvl-over" : w.spent > lim.pence * 0.8 ? " lvl-warn" : "");
+  m.firstElementChild.style.width = Math.min(100, (w.spent / lim.pence) * 100) + "%";
+  $("fun-text").textContent = `Eating out, takeaways, coffee, shopping, clothes and nights out: ${gbp0(w.spent)} so far this week.`
+    + (day !== today ? " (Latest week in your statements.)" : "")
+    + (lim.auto ? " The limit is worked out from your pay; change it below if you like." : "");
+  $("fun-limit").value = lim.pence / 100;
+}
+$("fun-save").addEventListener("click", async () => {
+  const v = Math.round(Number($("fun-limit").value) * 100);
+  vault.data.settings.funWeekly = v > 0 ? v : null;
+  await vault.save();
+  $("fun-edit").open = false;
+  renderHome();
+});
+
+function renderUnknown(txs, withData, p, sum) {
   const unknown = (sum.byCat.Other || 0) + (sum.byCat["Sent to India"] || 0);
   $("home-unknown-card").hidden = unknown <= 0;
   if (unknown <= 0) return;
-  $("home-unknown-total").replaceChildren(gbp0(unknown) + " ", el("small", "", sum.spent ? `${Math.round((unknown / sum.spent) * 100)}% of this month's spending` : ""));
+  $("home-unknown-total").replaceChildren(gbp0(unknown) + " ", el("small", "", sum.spent ? `${Math.round((unknown / sum.spent) * 100)}% of this period's spending` : ""));
   const groups = new Map();
   for (const t of txs) {
-    if (t.date.slice(0, 7) !== month || !["Other", "Sent to India"].includes(t.category)) continue;
+    if (t.date < p.start || t.date > p.end || !["Other", "Sent to India"].includes(t.category)) continue;
     const v = spendValue(t, withData);
     if (v <= 0) continue;
     const g = groups.get(t.description) || { name: t.description, total: 0, n: 0 };
@@ -223,38 +333,40 @@ $("home-unknown-sort").addEventListener("click", () => {
   renderTxList();
 });
 
-function renderTrend(txs, withData, months) {
+function renderTrend(txs, withData, periods) {
   const box = $("home-trend");
-  const last = months.slice(0, 12).reverse();
-  if (!last.length) { box.replaceChildren(el("p", "muted small", "Add statements to see your months.")); return; }
-  const rows = last.map((m) => { const s = monthSummary(txs, m.month, withData); return { month: m.month, kept: s.income - s.spent }; });
+  const last = periods.slice(0, 12).reverse();
+  $("trend-title").textContent = periods[0]?.byPay === false ? "Last 12 months" : "Last 12 pay periods";
+  if (!last.length) { box.replaceChildren(el("p", "muted small", "Add statements to see this.")); return; }
+  const rows = last.map((q) => { const s2 = rangeSummary(txs, q.start, q.end, withData); return { q, kept: s2.income - s2.spent }; });
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.kept)));
   const anyNeg = rows.some((r) => r.kept < 0);
-  box.replaceChildren(...rows.map((r) => {
-    const col = el("button", "col" + (r.month === selectedMonth ? " sel" : ""));
+  box.replaceChildren(...rows.map(({ q, kept }) => {
+    const col = el("button", "col" + (q.start === selectedStart ? " sel" : ""));
     col.type = "button";
-    col.setAttribute("aria-label", `${monthName(r.month)}: kept ${signed0(r.kept)}`);
+    col.setAttribute("aria-label", `${periodLabel(q)}: kept ${signed0(kept)}`);
     const area = el("div", "area");
     const up = el("div", "up"), down = el("div", "down");
     if (!anyNeg) down.style.flex = "0";
-    const h = (Math.abs(r.kept) / max) * 100 + "%";
-    if (r.kept >= 0) { const bar = el("span", "bar-up"); bar.style.height = h; up.append(bar); }
+    const h = (Math.abs(kept) / max) * 100 + "%";
+    if (kept >= 0) { const bar = el("span", "bar-up"); bar.style.height = h; up.append(bar); }
     else { const bar = el("span", "bar-down"); bar.style.height = h; down.append(bar); }
     area.append(up, el("div", "zero"), down);
-    col.append(area, el("small", "", monthName(r.month, { month: "short" }).slice(0, 3)));
-    col.addEventListener("click", () => { selectedMonth = r.month; renderHome(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+    const lab = q.byPay ? shortDate(q.start).split(" ")[1] : monthName(q.start.slice(0, 7), { month: "short" });
+    col.append(area, el("small", "", lab.slice(0, 3)));
+    col.addEventListener("click", () => { selectedStart = q.start; renderHome(); window.scrollTo({ top: 0, behavior: "smooth" }); });
     return col;
   }));
 }
 
-function stepMonth(delta) {
-  const months = monthsWithData(vault.data.transactions);
-  const idx = months.findIndex((m) => m.month === selectedMonth);
-  const next = months[idx + delta];
-  if (next) { selectedMonth = next.month; renderHome(); }
+function stepPeriod(delta) {
+  const periods = payPeriods(vault.data.transactions, todayIso());
+  const idx = periods.findIndex((q) => q.start === selectedStart);
+  const next = periods[idx + delta];
+  if (next) { selectedStart = next.start; renderHome(); }
 }
-$("m-prev").addEventListener("click", () => stepMonth(1));
-$("m-next").addEventListener("click", () => stepMonth(-1));
+$("m-prev").addEventListener("click", () => stepPeriod(1));
+$("m-next").addEventListener("click", () => stepPeriod(-1));
 
 function goalNumbers(withData) {
   const txs = vault.data.transactions;
@@ -265,14 +377,13 @@ function goalNumbers(withData) {
   return { g, paid, avg, st, progress: (g.saved || 0) + paid };
 }
 
-function renderHomeBudgets(sum, month) {
+function renderHomeBudgets(sum, p, today) {
   const box = $("home-budgets");
   box.replaceChildren();
-  const now = new Date();
-  const isCurrent = month === now.toISOString().slice(0, 7);
-  const [y, m] = month.split("-").map(Number);
-  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const rows = budgetStatus(vault.data.budgets, sum, isCurrent ? now.getUTCDate() : days, days);
+  const days = daysBetween(p.start, p.end) + 1;
+  const dayNo = today >= p.start && today <= p.end ? daysBetween(p.start, today) + 1 : days;
+  // Budgets are monthly; a pay period is about a month.
+  const rows = budgetStatus(vault.data.budgets, sum, dayNo, days);
   $("home-budgets-card").hidden = !rows.length;
   for (const r of rows) {
     const label = el("div", "bar-label");
@@ -341,6 +452,7 @@ function renderAdvice() {
   // Tips
   const recurring = findRecurring(txs, withData);
   renderPlan(txs, withData, avg, recurring, st, paid);
+  renderEmergency(txs, withData, avg, recurring);
   const tips = buildTips({ avg, recurring, txs, withData, goal: g, todayIso: todayIso() });
   const totalSave = tips.reduce((s, t) => s + t.monthlySaving, 0);
   $("tips-note").textContent = tips.length
@@ -420,20 +532,21 @@ function resetPlan(text) {
 }
 
 function renderPlan(txs, withData, avg, recurring, st, paid) {
-  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: vault.data.loan, goal: vault.data.goal, goalPaid: paid, todayIso: todayIso() });
+  const today = todayIso();
+  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: vault.data.goal, goalPaid: paid, todayIso: today });
   const label = avg.months.map((m) => monthName(m, { month: "short" })).reverse().join(", ");
   $("plan-rate").textContent = p.income > 0 ? pct(p.savingsRate) : "—";
   $("plan-rate").classList.toggle("neg", p.kept < 0);
   $("plan-rate-sub").textContent = p.income > 0
-    ? `of your income kept: ${signed0(p.kept)} of ${gbp0(p.income)} a month. Wealthy people aim for 20% or more.`
-    : "No income found yet. Add your Lloyds and Monzo statements.";
+    ? `of your take-home kept: ${signed0(p.kept)} of ${gbp0(p.income)} a month. Wealthy people aim for 20% or more.`
+    : "No pay found yet. Add your Lloyds and Monzo statements.";
   $("plan-ess").textContent = gbp0(p.essentials);
   $("plan-life").textContent = gbp0(p.lifestyle);
   $("plan-comm").textContent = gbp0(p.commitments);
   $("plan-basis").textContent = `Monthly average of ${label}. Follow the steps in order: each one makes the next easier.`;
 
   const steps = [];
-  const step = (title, status, statusText, number, body, actions, list) => {
+  const step = (title, status, statusText, number, body, actions, list, extra) => {
     const li = el("li");
     const head = el("div", "step-head");
     head.append(el("span", "step-no", String(steps.length + 1)), el("h2", "", title));
@@ -446,73 +559,106 @@ function renderPlan(txs, withData, avg, recurring, st, paid) {
       for (const [a, b] of list) { const r = el("li"); r.append(el("span", "", a), el("span", "", b)); ul.append(r); }
       li.append(ul);
     }
+    if (extra) li.append(extra);
     if (actions?.length) { const ol = el("ul", "do"); for (const a of actions) ol.append(el("li", "", a)); li.append(ol); }
     steps.push(li);
   };
 
+  const wedding = st && !st.done ? Math.round(st.perMonthNeeded / 500) * 500 : 0;
+  const weddingMonths = st ? Math.max(0, Math.round(st.monthsLeft)) : 0;
+
   // 1. Pay yourself first
   const gap20 = Math.max(0, p.target20 - p.kept);
   step("Pay yourself first", p.savingsRate >= 0.2 ? "good" : "bad", p.savingsRate >= 0.2 ? "Doing it" : "Not yet",
-    [gbp0(p.target20), "a month (20% of income)"],
-    "The rich don't save what's left after spending. They move savings out first, then live on the rest.",
+    [gbp0(Math.max(p.target20, wedding)), wedding > p.target20 ? "a month until the wedding" : "a month (20% of take-home)"],
+    "The rich don't save what's left after spending. They move savings out on payday, then live on the rest.",
     [
-      `The day after payday, set an automatic transfer of ${gbp0(p.target20)} from Lloyds into a separate savings pot. Do it once, then forget it.`,
-      gap20 > 0 ? `You keep about ${gbp0(Math.max(0, p.kept))} now, so you need to free up ${gbp0(gap20)} a month. Steps 4 and 5 show exactly where.` : `You're already there. Stretch goal: ${gbp0(p.target30)} a month (30%).`,
+      wedding && p.target20 > wedding ? `On payday, set two automatic transfers from Lloyds: ${gbp0(wedding)} to a Wedding pot and ${gbp0(p.target20 - wedding)} to an Emergency pot.`
+        : wedding ? `On payday, set an automatic transfer of ${gbp0(wedding)} from Lloyds to a Wedding pot. Until February, all saving goes there.`
+        : `On payday, set an automatic transfer of ${gbp0(p.target20)} to a savings pot.`,
+      gap20 > 0 ? `You keep about ${gbp0(Math.max(0, p.kept))} now, so you need to free up ${gbp0(gap20)} a month. Steps 5 and 6 show where.` : `You're already there. Stretch goal: ${gbp0(p.target30)} a month (30%).`,
     ]);
 
-  // 2. Emergency fund
-  step("Build a safety net", "todo", "Set up",
-    [gbp0(p.emergency3), "first, then " + gbp0(p.emergency6)],
-    `That's 3 months, then 6 months, of your must-pays (about ${gbp0(p.monthlyNeeds)} a month for essentials and commitments, not counting wedding costs). It stops a surprise bill turning into card debt.`,
-    [
-      "Keep it in an easy-access savings account or a Monzo savings pot, not in your spending account.",
-      "The first part of your step 1 money goes here until it's full.",
-    ]);
-
-  // 3. Debt, most expensive first
-  if (p.debts.length) {
-    step("Clear expensive debt, in this order", p.debts.some((d) => d.name !== "Education loan") ? "bad" : "good",
-      p.debts.some((d) => d.name !== "Education loan") ? "Do next" : "Only the loan",
-      null,
-      "Paying off a 30% card is a guaranteed 30% return. No investment beats that.",
-      [
-        "Pay Capital One in full by the due date every month (set a Direct Debit for the full balance).",
-        "Don't start new Monzo Flex or Klarna plans. Finish the ones you have.",
-        "Keep paying the education loan as agreed. Overpay it only after the steps above.",
-      ],
-      p.debts.map((d, i) => [`${i + 1}. ${d.name}`, d.amount ? gbp0(d.amount) : d.monthly ? `${gbp0(d.monthly)}/mo` : d.inr ? inr(d.inr) : "—"]));
+  // 2. Wedding first (it's under 6 months away)
+  if (st && !st.done) {
+    step("Wedding fund comes first", st.onTrack ? "good" : "bad", st.onTrack ? "On track" : `Short ${gbp0(st.gap)}/mo`,
+      [gbp0(st.perMonthNeeded), `a month for the next ${weddingMonths} month${weddingMonths === 1 ? "" : "s"}`],
+      `${gbp0(st.progress)} of ${gbp0(vault.data.goal.target)} covered so far. With a date this close, this beats every other goal. Keep it in savings, never invested.`,
+      st.onTrack ? ["Keep the payday transfer going. Don't dip into the pot."] : [
+        `To close the ${gbp0(st.gap)} gap: take it from the leaks in step 5 first, then pause the emergency fund top-ups until February.`,
+        "Put any extra money (bonus, gifts, refunds) straight into the Wedding pot.",
+      ]);
   }
 
-  // 4. Lifestyle leaks
-  const leakActions = p.merchants.slice(0, 3).map((m) => `${m.name}: ${gbp0(m.perMonth)} a month is ${gbp0(m.perYear)} a year. Cutting it by a third saves ${gbp0(m.perYear / 3)} a year.`);
+  // 3. Cards: never late, cheapest to clear first
+  const due = dueDates(txs, vault.data.balances, today);
+  if (p.debts.length) {
+    const hasCard = p.debts.some((d) => d.name !== "Education loan");
+    step("Pay cards on time, clear the costly ones", hasCard ? "bad" : "good", hasCard ? "Do next" : "Only the loan",
+      null,
+      "Paying off a 30% card is a guaranteed 30% return. No investment beats that. Payoff order:",
+      [
+        "Set a Direct Debit on Capital One for the full balance, so you never pay interest or a late fee.",
+        "Don't start new Monzo Flex or Klarna plans. Finish the ones you have.",
+        "Keep paying the education loan as agreed. Overpay it only after the wedding and the emergency fund.",
+      ],
+      [
+        ...p.debts.map((d, i) => [`${i + 1}. ${d.name}`, d.amount ? gbp0(d.amount) : d.monthly ? `${gbp0(d.monthly)}/mo` : d.inr ? inr(d.inr) : "—"]),
+        ...due.map((d) => [`⏰ ${accountName(d.account)} due`, `${dayName(d.date)}${d.amount ? " · " + gbp(d.amount) : ""}`]),
+      ]);
+  }
+
+  // 4. Emergency fund
+  const em = emergencyNumbers(p, txs);
+  const afterWedding = wedding || p.target20;
+  const monthsToFill = afterWedding > 0 ? Math.ceil(Math.max(0, p.emergency3 - em.have) / afterWedding) : null;
+  step("Build your emergency fund", em.have >= p.emergency3 ? "good" : "todo", em.have >= p.emergency3 ? "3 months done" : "After the wedding",
+    [gbp0(p.emergency3), `goal: 3 months of must-pays · you have ${gbp0(em.have)}`],
+    `About ${gbp0(p.monthlyNeeds)} a month covers rent, bills, food, travel and the loan. Three months of that stops a surprise bill turning into card debt. Six months (${gbp0(p.emergency6)}) is the long-term aim.`,
+    [
+      "Keep it in an easy-access savings account or a Monzo savings pot, separate from spending.",
+      monthsToFill ? `From March, move the ${gbp0(afterWedding)} you were saving for the wedding here instead. It'll be full in about ${monthsToFill} month${monthsToFill === 1 ? "" : "s"}.` : "",
+    ].filter(Boolean));
+
+  // 5. Leaks
+  const leakActions = p.merchants.slice(0, 3).map((m) => `${m.name}: ${gbp0(m.perMonth)} a month is ${gbp0(m.perYear)} a year. A third less saves ${gbp0(m.perYear / 3)} a year.`);
   step("Plug the leaks", p.lifestyleOver > 0 ? "bad" : "good", p.lifestyleOver > 0 ? `${gbp0(p.lifestyleOver)}/mo over` : "Under control",
-    [gbp0(p.lifestyle), `a month on lifestyle (aim: ${gbp0(p.lifestyleTarget)}, 25% of income)`],
-    "Your biggest non-essential places, averaged per month:",
-    leakActions.length ? [...leakActions, "Give each one a monthly limit in Monthly budgets below. The month view will warn you."] : null,
+    [gbp0(p.lifestyle), `a month on lifestyle (aim: ${gbp0(p.lifestyleTarget)})`],
+    `Your weekly fun money on Home is ${gbp0(funLimit().pence)}. Your biggest non-essential places, per month:`,
+    leakActions.length ? leakActions : null,
     p.merchants.map((m) => [`${icon(m.category)}  ${m.name}`, `${gbp0(m.perMonth)}/mo · ${gbp0(m.perYear)}/yr`]));
 
-  // 5. Subscriptions
-  if (p.subs.length) {
-    step("Cancel what you don't use", "todo", `${gbp0(p.subsPerYear)}/yr`,
-      [gbp0(p.subsPerYear / 12), "a month on repeat payments"],
-      "Go through each one. If you didn't use it last month, cancel it today.",
-      null,
-      p.subs.slice(0, 8).map((r) => [r.name, `${gbp(r.amount)} ${r.period}`]));
-  }
-
-  // 6. Goals
-  if (st && !st.done) {
-    step("Fund your goals", st.onTrack ? "good" : "bad", st.onTrack ? "On track" : `Short ${gbp0(st.gap)}/mo`,
-      [gbp0(st.perMonthNeeded), `a month for ${vault.data.goal.name}`],
-      `Give every goal its own pot and its own automatic transfer, so it never competes with spending. Details in Goals below.`,
-      null);
+  // 6. Subscriptions to check
+  const flags = subscriptionFlags(recurring, txs, vault.data.subsKept);
+  if (flags.length) {
+    const toCheck = flags.filter((f) => !f.kept);
+    const box = el("div");
+    for (const f of flags) {
+      const row = el("div", "sub-row" + (f.kept ? " kept" : ""));
+      const top = el("div", "row");
+      top.append(el("span", "", f.name), el("span", "muted", `${gbp(f.amount)} ${f.period} · ${gbp0(f.perYear)}/yr`));
+      row.append(top);
+      if (!f.kept && f.reasons.length) row.append(el("div", "why", "Check: " + f.reasons.join(", ")));
+      const btn = el("button", "secondary", f.kept ? "Undo: I use it" : "✓ I use it");
+      btn.type = "button";
+      btn.addEventListener("click", async () => {
+        if (f.kept) delete vault.data.subsKept[f.key]; else vault.data.subsKept[f.key] = true;
+        await vault.save(); renderAdvice();
+      });
+      row.append(btn);
+      box.append(row);
+    }
+    const checkYear = toCheck.reduce((s2, f) => s2 + f.perYear, 0);
+    step("Cancel what you don't use", toCheck.length ? "todo" : "good", toCheck.length ? `${toCheck.length} to check` : "All checked",
+      [gbp0(checkYear), "a year in subscriptions to check"],
+      "If you didn't use it last month, cancel it today. Tap \"I use it\" on the ones you keep.",
+      null, null, box);
   }
 
   // 7. Invest
   const investMonthly = Math.max(5000, Math.round(p.income * 0.1 / 1000) * 1000);
   const fv10 = futureValue(investMonthly, 6, 10), fv20 = futureValue(investMonthly, 6, 20);
-  const ready = !p.debts.some((d) => d.name === "Capital One" || d.name === "Monzo Flex");
-  step("Make your money work", ready ? "todo" : "bad", ready ? "Next" : "After steps 2–3",
+  step("Make your money work", "todo", "After steps 2–4",
     [gbp0(investMonthly), "a month, invested"],
     `At a typical 6% a year that could grow to about ${gbp0(fv10)} in 10 years and ${gbp0(fv20)} in 20. Time in the market matters more than picking winners.`,
     [
@@ -525,44 +671,74 @@ function renderPlan(txs, withData, avg, recurring, st, paid) {
   $("plan-steps").replaceChildren(...steps);
 }
 
+// Emergency savings: what you told the app, plus money moved into savings
+// pots (not the wedding pot) in your statements.
+function emergencyNumbers(p, txs) {
+  const pots = txs.filter((t) => t.kind === "transfer" && /\bpot\b|savings/i.test(t.description) && !/wedding/i.test(t.description))
+    .reduce((s2, t) => s2 - t.pence, 0);
+  const have = Math.max(0, (vault.data.emergency.saved || 0) + Math.max(0, pots));
+  return { have, pots: Math.max(0, pots) };
+}
+
+function renderEmergency(txs, withData, avg, recurring) {
+  const p = buildPlan({ txs, withData, avg, recurring, balances: vault.data.balances, loan: loanFigures(), goal: null, todayIso: todayIso() });
+  const em = emergencyNumbers(p, txs);
+  $("emerg-saved").value = (vault.data.emergency.saved || 0) / 100;
+  const body = $("emerg-body");
+  body.replaceChildren();
+  const amt = el("div", "hero-amount");
+  amt.append(gbp0(Math.min(em.have, p.emergency3)) + " ", el("span", "hero-of", `of ${gbp0(p.emergency3)} (3 months of must-pays)`));
+  const meter = el("div", "meter big"); const fill = el("span"); fill.style.width = (p.emergency3 ? Math.min(100, (em.have / p.emergency3) * 100) : 0) + "%"; meter.append(fill);
+  body.append(amt, meter);
+  if (em.pots) body.append(el("div", "small muted", `Includes ${gbp0(em.pots)} moved into savings pots in your statements.`));
+  body.append(el("div", "small", "Your next goal after the wedding. Starts filling from March."));
+}
+$("emerg-save").addEventListener("click", async () => {
+  vault.data.emergency.saved = Math.max(0, Math.round(Number($("emerg-saved").value) * 100) || 0);
+  await vault.save();
+  $("emerg-edit").open = false;
+  renderAdvice();
+});
+
 const inr = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
+const ASSUMED_RATE = 10, ASSUMED_FX = 117;
+function loanFigures() {
+  const loan = vault.data.loan;
+  return { ...loan, ratePct: loan.ratePct ?? ASSUMED_RATE, inrPerGbp: loan.inrPerGbp ?? ASSUMED_FX };
+}
 
 function renderLoan(txs, withData, avg) {
   const loan = vault.data.loan;
+  const L = loanFigures();
   $("loan-balance").value = loan.balanceInr ?? "";
   $("loan-rate").value = loan.ratePct ?? "";
   $("loan-fx").value = loan.inrPerGbp ?? "";
+  $("loan-rate").placeholder = `${ASSUMED_RATE} (assumed)`;
+  $("loan-fx").placeholder = `${ASSUMED_FX} (assumed)`;
   const body = $("loan-body");
   body.replaceChildren();
-  const paidAll = txs.filter((t) => t.category === "Education loan").reduce((s, t) => s - t.pence, 0);
-  const monthly = Math.round(avg?.byCat?.["Education loan"] || 0);
-  body.append(el("div", "hero-amount", inr(loan.balanceInr || 0)));
-  body.append(el("div", "muted small", "still owed (update this when you get a loan statement)"));
+  const now = loanNow(L, txs, todayIso());
+  const monthly = Math.round(avg?.byCat?.["Education loan"] || 0) || 40000; // you told me about £400
+  body.append(el("div", "hero-amount", inr(now?.inr ?? loan.balanceInr ?? 0)));
+  body.append(el("div", "muted small", `left to pay, about ${gbp0(now?.pence ?? 0)}` + (now?.payments ? ` · ${now.payments} payment${now.payments === 1 ? "" : "s"} (${gbp0(now.paidSince)}) taken off since ${fmtDate(loan.asOf)}` : ` · as of ${fmtDate(loan.asOf)}`)));
+  const off = loanPayoff(now?.pence ?? 0, L.ratePct, monthly);
   const grid = el("div", "loan-grid");
   const tile = (label, value) => { const d = el("div", "stat"); d.append(el("div", "stat-label", label), el("div", "stat-value", value)); return d; };
-  grid.append(tile("Paying recently", monthly ? `${gbp0(monthly)}/mo` : "—"), tile("Paid in statements", gbp0(paidAll)));
+  grid.append(tile("You pay", `${gbp0(monthly)}/mo`), tile("Paid off", off ? monthName(addMonths(todayIso(), off.months).slice(0, 7), { month: "short", year: "numeric" }) : "never at this rate"));
   body.append(grid);
-  if (!monthly) {
-    body.append(el("p", "small", "No loan payments found yet. In 📋 Spending, set your loan payments (for example the money you send to India for it) to 🎓 Education loan."));
-    return;
-  }
-  if (!loan.ratePct || !loan.inrPerGbp) {
-    body.append(el("p", "small", "Add the interest rate and today's rupee rate under \"Loan details\" to see when it'll be paid off and how to save on interest."));
-    return;
-  }
-  const balanceGbp = (loan.balanceInr / loan.inrPerGbp) * 100; // pence
-  const now = loanPayoff(balanceGbp, loan.ratePct, monthly);
-  if (!now) {
-    body.append(el("p", "status bad", `At ${gbp0(monthly)} a month you're not covering the interest (about ${gbp0((balanceGbp * loan.ratePct) / 100 / 12)} a month), so the loan isn't shrinking.`));
+  const assumed = [loan.ratePct == null ? `${ASSUMED_RATE}% interest` : "", loan.inrPerGbp == null ? `₹${ASSUMED_FX} to £1` : ""].filter(Boolean);
+  if (assumed.length) body.append(el("p", "small muted", `Assuming ${assumed.join(" and ")}. If yours is different, change it under "Loan details".`));
+  if (!off) {
+    body.append(el("p", "status bad", `At ${gbp0(monthly)} a month you're not covering the interest, so the loan isn't shrinking.`));
     return;
   }
   const years = (m) => (m >= 12 ? `${Math.floor(m / 12)} yr${m >= 24 ? "s" : ""} ${m % 12 ? (m % 12) + " mo" : ""}` : `${m} months`).trim();
-  body.append(el("p", "", `At ${gbp0(monthly)} a month it'll be paid off in about ${years(now.months)}, with about ${inr((now.interest / 100) * loan.inrPerGbp)} (${gbp0(now.interest)}) in interest.`));
-  const extra = 5000;
-  const faster = loanPayoff(balanceGbp, loan.ratePct, monthly + extra);
+  body.append(el("p", "small", `That's about ${years(off.months)}, with about ${inr((off.interest / 100) * L.inrPerGbp)} (${gbp0(off.interest)}) in interest.`));
+  const extra = 10000;
+  const faster = loanPayoff(now.pence, L.ratePct, monthly + extra);
   if (faster) {
-    const saved = now.interest - faster.interest;
-    body.append(el("p", "small", `After the wedding: paying ${gbp0(extra)} more a month would clear it ${now.months - faster.months} months sooner and save about ${inr((saved / 100) * loan.inrPerGbp)} in interest.`));
+    const saved = off.interest - faster.interest;
+    body.append(el("p", "small", `Once the emergency fund is done: paying ${gbp0(extra)} more a month would finish it ${off.months - faster.months} months sooner and save about ${gbp0(saved)} in interest.`));
   }
 }
 
@@ -595,7 +771,8 @@ function renderOwe(txs) {
   row("Klarna", "—", lastK ? `Klarna doesn't give a statement file. Last payment from your bank: ${gbp(-lastK.pence)} on ${fmtDate(lastK.date)}` : "Klarna doesn't give a statement file; its payments show in your bank statements");
 
   const loan = vault.data.loan;
-  row("Education loan", "₹" + Math.round(loan.balanceInr || 0).toLocaleString("en-IN"), "see the loan card above");
+  const ln = loanNow(loanFigures(), txs, todayIso());
+  row("Education loan", inr(ln?.inr ?? loan.balanceInr ?? 0), "see the loan card above");
   body.append(ul);
   if (cards > 0) {
     body.append(el("p", "small", `Cards and Flex: about ${gbp0(cards)} in total. Pay credit cards in full by the due date each month. Card interest is usually around 25–35% a year, which would eat into your wedding fund.`));
@@ -605,7 +782,9 @@ function renderOwe(txs) {
 $("loan-save").addEventListener("click", async () => {
   const loan = vault.data.loan;
   const num = (id) => { const v = Number($(id).value); return $(id).value === "" || !Number.isFinite(v) ? null : v; };
-  loan.balanceInr = num("loan-balance") ?? 0;
+  const bal = num("loan-balance") ?? 0;
+  if (bal !== loan.balanceInr) loan.asOf = todayIso(); // payments after today get taken off
+  loan.balanceInr = bal;
   loan.ratePct = num("loan-rate");
   loan.inrPerGbp = num("loan-fx");
   await vault.save();
@@ -807,7 +986,7 @@ $("imp-confirm").addEventListener("click", async () => {
     const r = pending.result;
     if (r.balance != null) {
       const prev = vault.data.balances[pending.accountId];
-      if (!prev || prev.asOf <= r.statementDate) vault.data.balances[pending.accountId] = { pence: r.balance, asOf: r.statementDate };
+      if (!prev || prev.asOf <= r.statementDate) vault.data.balances[pending.accountId] = { pence: r.balance, asOf: r.statementDate, dueDate: r.dueDate || null, minPayment: r.minPayment ?? null };
     }
     refreshDerived();
     await vault.save();
@@ -921,6 +1100,11 @@ $("tx-category").addEventListener("change", renderTxList);
 
 function renderSettings() {
   const s = vault.data.settings;
+  const on = Boolean(vault.record?.bio);
+  $("bio-off").hidden = on;
+  $("bio-on-box").hidden = !on;
+  $("bio-error").textContent = bioAvailable() ? "" : "Face ID isn't available in this browser.";
+  $("bio-on").disabled = !bioAvailable();
   $("idle-lock").replaceChildren(...IDLE_CHOICES.map((m) => new Option(m === 1 ? "1 minute" : `${m} minutes`, m, false, m === s.idleLockMinutes)));
   $("bg-lock").replaceChildren(...BG_CHOICES.map(([v, t]) => new Option(t, v, false, v === s.backgroundLockSeconds)));
 }
@@ -976,6 +1160,35 @@ formHandler($("unlock-form"), async () => {
     $("unlock-error").textContent = e.message;
   }
 });
+
+$("bio-on").addEventListener("click", async () => {
+  $("bio-error").textContent = "";
+  const pw = $("bio-pw").value;
+  if (!pw) { $("bio-error").textContent = "Type your password first."; return; }
+  $("bio-on").disabled = true;
+  try {
+    const bio = await createBio();
+    await vault.enableBio(pw, bio);
+    $("bio-pw").value = "";
+    renderSettings();
+  } catch (e) {
+    $("bio-error").textContent = e instanceof WrongPassword ? "That password isn't right." : e.name === "NotAllowedError" ? "Face ID was cancelled." : e.message;
+  } finally { $("bio-on").disabled = !bioAvailable(); }
+});
+$("bio-off-btn").addEventListener("click", async () => { await vault.disableBio(); renderSettings(); });
+
+async function bioUnlock() {
+  $("unlock-error").textContent = "";
+  try {
+    const info = await vault.bioInfo();
+    const secret = await bioSecret(info.credId, info.prfSalt);
+    await vault.unlockWithSecret(secret);
+    enterApp();
+  } catch (e) {
+    $("unlock-error").textContent = e.name === "NotAllowedError" ? "Face ID was cancelled. Tap to try again, or use your password." : e.message;
+  }
+}
+$("bio-unlock").addEventListener("click", bioUnlock);
 
 $("show-restore").addEventListener("click", () => openRestore("view-setup"));
 $("settings-restore").addEventListener("click", () => openRestore("view-app"));
@@ -1060,6 +1273,7 @@ $("install-banner").hidden = isInstalled();
     if (await vault.exists()) {
       $("unlock-reason").textContent = reason || "";
       show("view-unlock");
+      $("bio-unlock-box").hidden = !(bioAvailable() && (await vault.bioInfo()));
     } else {
       show("view-setup");
     }

@@ -113,3 +113,11 @@ test("Lloyds 2026 layout (label line + blank marker + values)", async () => {
   const by = Object.fromEntries(r.transactions.map((t) => [t.description, t.pence]));
   assert.deepEqual(by, { "ACME LTD SALARY": 250000, OPENRENT: -90000, "TESCO STORES ****1234": -4560, MONZO: -20000 });
 });
+
+test("card PDF: payment due date and minimum payment", () => {
+  const r = readPdfStatement([...lines.slice(0, 6), "Payment due date  10 December 2026", ...lines.slice(6)], "capital-one", accounts);
+  assert.equal(r.dueDate, "2026-12-10");
+  assert.equal(r.minPayment, 2500);
+  assert.equal(r.statementDate, "2026-11-15");
+  assert.equal(r.transactions.length, 7);
+});

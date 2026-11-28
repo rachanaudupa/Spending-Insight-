@@ -104,3 +104,26 @@ test("backup with weakened settings is refused", async () => {
   r.kdf.iterations = 1;
   assert.throws(() => validateRecord(r), VaultFormatError);
 });
+
+test("Face ID: a passkey secret opens the vault; password still works; backups leave it out", async () => {
+  const s = memStore();
+  const v = fast(s);
+  await v.create(PW);
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  await assert.rejects(v.enableBio("wrong password!!", { credId: "c", prfSalt: "p", secret }), WrongPassword);
+  await v.enableBio(PW, { credId: "c", prfSalt: "p", secret });
+  v.data.goal.saved = 123; await v.save();
+  assert.deepEqual(await v.bioInfo(), { credId: "c", prfSalt: "p" });
+  assert.ok(!v.backupJson().includes("\"bio\""));
+  v.lock();
+  await v.unlockWithSecret(secret);
+  assert.equal(v.data.goal.saved, 123);
+  v.lock();
+  await assert.rejects(v.unlockWithSecret(crypto.getRandomValues(new Uint8Array(32))));
+  await v.unlock(PW);
+  await v.changePassword(PW, PW + " new");
+  v.lock();
+  await v.unlockWithSecret(secret); // still works after a password change
+  await v.disableBio();
+  assert.equal(await v.bioInfo(), null);
+});

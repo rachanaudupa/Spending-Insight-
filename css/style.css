@@ -227,3 +227,16 @@ table.months th { color:var(--muted); font-weight:500; }
 .neg { color:var(--neg); }
 .loan-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
 pre.layout { white-space:pre-wrap; word-break:break-word; font-size:.72rem; line-height:1.35; background:var(--card2); padding:10px; border-radius:10px; max-height:420px; overflow:auto; }
+
+/* Reminders and alerts */
+.reminder { border-color:rgba(240,180,41,.35); background:linear-gradient(150deg, rgba(240,180,41,.12), var(--card) 70%); }
+.reminder button { margin-top:10px; }
+.due-card { border-color:rgba(235,98,99,.3); }
+.mini-list li.urgent span:first-child { color:var(--err); font-weight:700; }
+.your-number.neg { color:var(--neg); }
+.sub-row { padding:10px 0; border-bottom:1px solid var(--line); }
+.sub-row:last-child { border-bottom:0; }
+.sub-row .row { display:flex; justify-content:space-between; gap:10px; }
+.sub-row .why { color:var(--warn-ink); font-size:.82rem; }
+.sub-row button { padding:4px 12px; min-height:32px; font-size:.82rem; margin-top:6px; }
+.sub-row.kept { opacity:.55; }
