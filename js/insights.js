@@ -880,9 +880,10 @@ export function simpleView(txs, start, end, withData) {
   const cardsPaid = { id: "paid", icon: "💳", label: "Paid off your cards", note: "What you bought on the cards is already counted above", pence: 0, items: [] };
   const moved = { id: "moved", icon: "🔁", label: "Moved between accounts", note: "Lloyds to Monzo, and into your Monzo pots", pence: 0, items: [] };
   let income = 0;
+  const incomeItems = [];
   for (const t of txs) {
     if (t.date < start || t.date > end) continue;
-    if (t.kind === "income") { income += t.pence; continue; }
+    if (t.kind === "income") { income += t.pence; incomeItems.push(t); continue; }
     const v = spendValue(t, withData);
     if (v) {
       const r = rows[simpleRowOf(t)];
@@ -903,7 +904,7 @@ export function simpleView(txs, start, end, withData) {
   const wedding = india.items.filter((t) => t.category === "Wedding").reduce((s, t) => s - t.pence, 0);
   if (wedding > 0) india.note = `Includes ${"£" + Math.round(wedding / 100).toLocaleString("en-GB")} for the wedding`;
   return {
-    income, out, left: income - out,
+    income, out, left: income - out, incomeItems: incomeItems.sort((a, b) => b.pence - a.pence),
     rows: Object.values(rows).filter((r) => r.pence !== 0 || r.items.length),
     notSpending: [cardsPaid, moved].filter((r) => r.items.length),
   };

@@ -337,6 +337,7 @@ function plainRow(r, title) {
   return li;
 }
 function renderPlain() {
+  renderBank();
   const { txs, withData, today } = core();
   const periods = txs.length ? payPeriods(txs, today) : [];
   if (!selectedStart || !periods.some((q) => q.start === selectedStart)) selectedStart = periods[0]?.start ?? null;
@@ -350,7 +351,8 @@ function renderPlain() {
     $("h-title").textContent = "Your money";
     $("h-sub").textContent = "";
     $("h-sentence").textContent = "Tap ＋ at the top to add your first statement.";
-    for (const id of ["h-in", "h-out", "h-left"]) $(id).textContent = "£0";
+    $("h-out").textContent = "£0";
+    $("h-in-row").replaceChildren();
     $("h-rows").replaceChildren();
     return;
   }
@@ -360,13 +362,10 @@ function renderPlain() {
   $("h-sub").textContent = p.byPay ? `${shortDate(p.start)} – ${shortDate(p.end)}${p.complete ? "" : " · so far"}` : (p.complete ? "" : "so far");
   const soFar = p.complete ? "" : " so far";
   $("h-sentence").textContent = v.income > 0
-    ? `${gbp0(v.income)} came in and you spent ${gbp0(v.out)}${soFar}. ` + (v.left >= 0 ? `That leaves ${gbp0(v.left)}.` : `That's ${gbp0(v.left)} more than came in.`)
+    ? `${gbp0(v.income)} came in and you spent ${gbp0(v.out)}${soFar}.`
     : `You spent ${gbp0(v.out)}${soFar}. No pay has come in yet in this month's statements.`;
-  $("h-in").textContent = gbp0(v.income);
+  $("h-in-row").replaceChildren(plainRow({ id: "income", icon: "💷", label: "Came in", note: "Your pay and other money in", pence: v.income, items: v.incomeItems.map((t) => ({ ...t, pence: -t.pence })) }, title));
   $("h-out").textContent = gbp0(v.out);
-  $("h-left").textContent = signed0(v.left);
-  $("h-left").classList.toggle("neg", v.left < 0);
-  renderWhere(p);
   $("h-rows").replaceChildren(...v.rows.map((r) => plainRow(r, title)));
   $("plain-moves").hidden = !v.notSpending.length;
   $("h-moves").replaceChildren(...v.notSpending.map((r) => plainRow(r, title)));
@@ -381,66 +380,39 @@ function whereLine(icon, label, note, pence) {
   d.append(left, el("b", pence < 0 ? "neg" : "", signed0(pence)));
   return d;
 }
-// A balance line you can correct: tap it, type what your bank app says, Save.
-function balanceLine(icon, label, pence, onSave) {
-  const d = el("div", "where-line tap");
-  const left = el("span");
-  left.append(el("span", "", `${icon} ${label}`));
-  const amt = el("b", pence != null && pence < 0 ? "neg" : "", pence == null ? "Tap to add" : gbp(pence));
-  if (pence == null) amt.className = "muted";
-  d.append(left, amt);
-  d.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (d.querySelector("input")) return;
-    const form = el("form", "bal-edit");
-    const input = el("input");
-    Object.assign(input, { type: "number", step: "0.01", inputMode: "decimal", value: pence == null ? "" : (pence / 100).toFixed(2) });
-    input.setAttribute("aria-label", `${label} balance in pounds`);
-    const save = el("button", "", "Save");
-    save.type = "submit";
-    form.append(el("span", "muted small", "What your bank app says now: £"), input, save);
-    form.addEventListener("click", (ev) => ev.stopPropagation());
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const v = Math.round(Number(input.value) * 100);
-      if (!Number.isFinite(v)) return;
-      onSave(v);
-      await vault.save();
-      renderPlain();
-      $("h-where").hidden = false;
-      $("h-left-row").classList.add("open");
-    });
-    d.after(form);
-    input.focus();
+// ---- In your bank now: what you typed from your bank apps -------------------
+function bankLine(icon, label, pence, onSave) {
+  const d = el("button", "where-line bank-line");
+  d.type = "button";
+  d.append(el("span", "", `${icon} ${label}`), el("b", pence == null ? "muted" : pence < 0 ? "neg" : "", pence == null ? "Add ›" : gbp(pence) + " ›"));
+  d.addEventListener("click", async () => {
+    const typed = window.prompt(`${label}: how much does your bank app show right now? (£)`, pence == null ? "" : (pence / 100).toFixed(2));
+    if (typed == null) return;
+    const v = Math.round(Number(String(typed).replace(/[£,\s]/g, "")) * 100);
+    if (!Number.isFinite(v)) return;
+    onSave(v);
+    await vault.save();
+    renderBank();
   });
   return d;
 }
-function renderWhere(p) {
-  const { txs } = core();
+function renderBank() {
+  const txs = vault.data.transactions;
   const today = todayIso();
-  const nodes = [el("div", "plain-label", "In your bank now"), el("p", "muted small", "Wrong? Tap it and type what your bank app shows.")];
-  for (const a of moneyAccounts(txs).filter((x) => x.has)) {
-    nodes.push(balanceLine("🏦", a.name, a.now ? a.now.pence : null, (v) => { vault.data.balances[a.id] = { pence: v, asOf: today, typed: true }; }));
+  const lines = [], amounts = [];
+  for (const a of moneyAccounts(txs).filter((x) => x.has || x.now)) {
+    const v = a.now ? a.now.pence : null;
+    if (v != null) amounts.push(v);
+    lines.push(bankLine("🏦", a.name, v, (p) => { vault.data.balances[a.id] = { pence: p, asOf: today, typed: true }; }));
   }
-  nodes.push(balanceLine("💍", "Wedding pot", weddingPot(), (v) => { vault.data.savings.wedding = { pence: Math.max(0, v), asOf: today }; }));
-  nodes.push(balanceLine("🫙", "Other savings pots", emergencyPot(), (v) => { vault.data.savings.emergency = { pence: Math.max(0, v), asOf: today }; }));
-  const doubles = likelyDoubles(txs, p.start, p.end);
-  if (doubles.length) {
-    const warn = el("p", "warn small", "Some payments may be counted twice. ");
-    const b = el("button", "link", "See them");
-    b.type = "button";
-    b.addEventListener("click", (e) => { e.stopPropagation(); openTx({ keys: new Set(doubles.map((t) => t.key)), title: "Added twice?" }); });
-    warn.append(b);
-    nodes.push(warn);
-  }
-  $("h-where").replaceChildren(...nodes);
+  const wed = weddingPot(), other = emergencyPot();
+  amounts.push(wed, other);
+  lines.push(bankLine("💍", "Wedding pot", wed, (p) => { vault.data.savings.wedding = { pence: Math.max(0, p), asOf: today }; }));
+  lines.push(bankLine("🫙", "Other savings pots", other, (p) => { vault.data.savings.emergency = { pence: Math.max(0, p), asOf: today }; }));
+  $("bank-lines").replaceChildren(...lines);
+  $("bank-total").textContent = gbp(amounts.reduce((s, x) => s + x, 0));
+  $("bank-card").hidden = !txs.length;
 }
-$("h-left-row").addEventListener("click", () => {
-  const open = $("h-where").hidden;
-  $("h-where").hidden = !open;
-  $("h-left-row").classList.toggle("open", open);
-  $("h-left-row").setAttribute("aria-expanded", String(open));
-});
 
 function stepHome(delta) {
   const periods = payPeriods(vault.data.transactions, todayIso());
