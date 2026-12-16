@@ -84,6 +84,31 @@
     <section id="view-app" hidden>
       <!-- HOME -->
       <div id="tab-home" class="pane">
+        <div class="card plain" id="plain-card">
+          <div class="month-switch plain-switch">
+            <button type="button" class="icon-btn" id="h-prev" aria-label="Previous month">‹</button>
+            <div class="month-label"><div id="h-title">This month</div><small id="h-sub"></small></div>
+            <button type="button" class="icon-btn" id="h-next" aria-label="Next month">›</button>
+          </div>
+          <p class="plain-sentence" id="h-sentence"></p>
+          <div class="plain-line in"><span>💷 Came in</span><b id="h-in">£0</b></div>
+          <div class="plain-label">Where it went</div>
+          <ul class="plain-rows" id="h-rows"></ul>
+          <div class="plain-line total"><span>Spent in total</span><b id="h-out">£0</b></div>
+          <div class="plain-line left"><span>Left over</span><b id="h-left">£0</b></div>
+        </div>
+
+        <div class="card plain" id="plain-moves">
+          <div class="plain-label">Not spending</div>
+          <p class="muted small">Your own money moving around. It's not in the lines above, so nothing is counted twice.</p>
+          <ul class="plain-rows" id="h-moves"></ul>
+        </div>
+
+        <p class="muted small center" id="h-hint">Tap any line to see the payments in it.</p>
+
+        <button type="button" class="secondary wide" id="more-btn" aria-expanded="false">Show more details</button>
+
+        <div id="home-more" hidden>
         <div class="story-strip">
           <button type="button" class="story-bubble" id="open-stories" aria-label="Your week in stories"><span>✦</span></button>
           <div><div class="strip-title" id="greet">Your week</div><div class="muted small">Tap to see your week in stories</div></div>
@@ -158,6 +183,7 @@
         <div class="card tile" id="card-bills">
           <div class="tile-head"><span>Coming up</span><span class="muted small push" id="bills-total"></span></div>
           <ul class="mini-list" id="bills-list"></ul>
+        </div>
         </div>
       </div>
 

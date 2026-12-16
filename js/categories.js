@@ -5,14 +5,14 @@ export const CATEGORIES = [
   "Groceries", "Eating out", "Takeaways & delivery", "Coffee & snacks", "Transport", "Car & fuel",
   "Shopping", "Clothes & beauty", "Bills & utilities", "Phone & internet", "Rent & housing",
   "Subscriptions", "Entertainment", "Health & fitness", "Travel & holidays", "Gifts & charity",
-  "Wedding", "Education loan", "Sent to India", "Cash", "Fees & interest", "Other",
+  "Wedding", "Education loan", "Loan repayments", "Sent to India", "Cash", "Fees & interest", "Other",
 ];
 
 export const CATEGORY_ICON = {
   "Groceries": "🛒", "Eating out": "🍽️", "Takeaways & delivery": "🥡", "Coffee & snacks": "☕", "Transport": "🚇",
   "Car & fuel": "⛽", "Shopping": "🛍️", "Clothes & beauty": "👗", "Bills & utilities": "💡", "Phone & internet": "📱",
   "Rent & housing": "🏠", "Subscriptions": "🔁", "Entertainment": "🎬", "Health & fitness": "💪", "Travel & holidays": "✈️",
-  "Gifts & charity": "🎁", "Wedding": "💍", "Education loan": "🎓", "Sent to India": "🇮🇳", "Cash": "💷",
+  "Gifts & charity": "🎁", "Wedding": "💍", "Education loan": "🎓", "Loan repayments": "🏦", "Sent to India": "🇮🇳", "Cash": "💷",
   "Fees & interest": "⚠️", "Other": "•",
 };
 
@@ -30,6 +30,7 @@ const RULES = [
   ["Groceries", /tesco|sainsbury|asda|morrisons|waitrose|aldi|lidl|co-?op|iceland|m&s food|marks.*spencer.*food|ocado|farmfoods|spar\b|whole ?foods|grocer/i],
   ["Subscriptions", /netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|icloud|youtube premium|audible|now ?tv|chatgpt|openai|patreon|xbox|playstation|deezer|paramount|britbox/i],
   ["Phone & internet", /phone loan|phone plan|handset|mobile finance|\bee\b|vodafone|\bo2\b|three\.co|giffgaff|virgin media|\bbt\b|sky\b|talktalk|plusnet|hyperoptic|lebara|smarty|id mobile|voxi/i],
+  ["Loan repayments", /\bloan\b|zopa|novuna|lendable|ratesetter|creation finance|v12 finance|hitachi capital|paypal credit|tesco bank loan|santander loan|klarna financing/i],
   ["Bills & utilities", /british gas|octopus|edf|e\.on|eon next|ovo|scottish power|thames water|\bwater\b|council tax|tv licen|insurance|aviva|admiral|direct line/i],
   ["Rent & housing", /zedia|\bbric\b|\brent\b|letting|estate agent|mortgage|landlord|openrent/i],
   ["Transport", /\btfl\b|transport for london|trainline|lner|gwr|avanti|national rail|uber(?! ?eats)|bolt\b|addison lee|\bbus\b|citymapper|lime\b|santander cycles|parking|ringgo|paybyphone/i],
