@@ -537,3 +537,31 @@ input, select { background:#14120e; border-color:rgba(230,192,104,.18); }
 .info-list li span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #info-close { width:32px; height:32px; min-height:32px; font-size:.9rem; }
 .sheet { background:linear-gradient(170deg, #17130a, #0a0908 60%); border-top:1px solid rgba(230,192,104,.3); }
+
+/* ---- plain view on Home ---- */
+.plain-switch { margin:0 0 6px; }
+.plain-sentence { font-size:1.12rem; line-height:1.45; margin:6px 0 16px; color:var(--ink); }
+.plain-label { text-transform:uppercase; letter-spacing:.1em; font-size:.72rem; font-weight:700; color:var(--gold); margin:14px 0 4px; }
+.plain-line { display:flex; justify-content:space-between; align-items:baseline; padding:10px 4px; font-size:1.05rem; }
+.plain-line b { font-variant-numeric:tabular-nums; font-size:1.2rem; }
+.plain-line.in { border-bottom:1px solid var(--line); }
+.plain-line.total { border-top:1px solid rgba(230,192,104,.3); color:var(--muted); }
+.plain-line.left { font-weight:700; }
+.plain-line.left b { color:#7ee2b8; font-size:1.45rem; }
+.plain-line.left b.neg { color:#ff8f8f; }
+.plain-rows { list-style:none; margin:0; padding:0; }
+.plain-row { padding:11px 4px; border-radius:12px; }
+.plain-row + .plain-row { border-top:1px solid var(--line); }
+.plain-top { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.plain-name { display:flex; align-items:center; gap:10px; font-weight:600; font-size:1.02rem; }
+.plain-name::after { content:"›"; color:var(--muted); font-weight:400; transition:transform .2s; }
+.plain-row.open .plain-name::after { transform:rotate(90deg); }
+.plain-icon { width:1.5em; text-align:center; }
+.plain-amt { font-variant-numeric:tabular-nums; font-size:1.08rem; white-space:nowrap; }
+.plain-note { color:var(--muted); font-size:.84rem; margin:2px 0 0 calc(1.5em + 10px); }
+.plain-items { margin-left:calc(1.5em + 10px); }
+.plain-items li > span:first-child { display:flex; flex-direction:column; min-width:0; }
+.plain-items li > span:first-child > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.plain-meta { color:var(--muted); font-size:.76rem; }
+.plain-more { justify-content:flex-start !important; }
+#more-btn { width:100%; margin:4px 0 16px; }

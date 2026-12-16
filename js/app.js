@@ -6,13 +6,13 @@ import { readStatement, readPdfStatement, mergeTransactions, layoutPreview } fro
 import { pdfToLines } from "./pdf.js";
 import { bioAvailable, createBio, bioSecret } from "./bio.js";
 import { classifyAll, countsAsSpending } from "./transfers.js";
-import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory } from "./categories.js";
+import { CATEGORIES, CATEGORY_ICON, categoriseAll, learnCategory, merchantKey } from "./categories.js";
 import {
   averages, monthSummary, monthsWithData, findRecurring, goalStatus, buildTips, budgetStatus, suggestBudgets,
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
   payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans, safeToSpend,
   GROUPS, GROUP_ICON, GROUP_DEFAULT_CATEGORY, balanceNow, potNow,
-  predictPayday, unusualSpends, moneyScore, weeksHistory, badges, dailyTip, flowOf, potMoves, whereKept, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
+  simpleView, predictPayday, unusualSpends, moneyScore, weeksHistory, badges, dailyTip, flowOf, potMoves, whereKept, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -285,8 +285,109 @@ function bigRing(target, pct, over) {
 
 function scoreWord(n) { return n >= 80 ? "Excellent" : n >= 65 ? "Strong" : n >= 50 ? "Getting there" : "Building up"; }
 
+// ---- HOME, the plain view: came in, where it went, left over ------------------
+const ROUTE = { monzo: "Monzo", lloyds: "Lloyds", "capital-one": "Capital One", klarna: "Klarna", "monzo-flex": "Monzo Flex" };
+function plainItem(t) {
+  const li = el("li");
+  let name = t.description;
+  if (t.kind === "repayment" && t.repaysAccount) name = `${ROUTE[t.accountId] || accountName(t.accountId)} → ${ROUTE[t.repaysAccount] || accountName(t.repaysAccount)}`;
+  const left = el("span");
+  left.append(el("span", "", name), el("small", "plain-meta", `${shortDate(t.date)} · ${accountName(t.accountId)}${name !== t.description ? " · " + t.description : ""}`));
+  li.append(left, el("span", "", gbp(-t.pence)));
+  return li;
+}
+// Everyday spending is many small payments: show the places, not every coffee.
+function plainPlaces(items) {
+  const by = new Map();
+  for (const t of items) {
+    const k = merchantKey(t.description) || t.description;
+    const g = by.get(k) || { name: t.description, pence: 0, n: 0 };
+    g.pence += -t.pence; g.n++;
+    by.set(k, g);
+  }
+  return [...by.values()].sort((a, b) => b.pence - a.pence).map((g) => {
+    const li = el("li");
+    const left = el("span");
+    left.append(el("span", "", g.name), el("small", "plain-meta", g.n > 1 ? `${g.n} payments` : "1 payment"));
+    li.append(left, el("span", "", gbp(g.pence)));
+    return li;
+  });
+}
+function plainRow(r, title) {
+  const li = el("li", "plain-row tap");
+  const top = el("div", "plain-top");
+  const name = el("div", "plain-name");
+  name.append(el("span", "plain-icon", r.icon), el("span", "", r.label));
+  top.append(name, el("b", "plain-amt", gbp0(r.pence)));
+  li.append(top, el("div", "plain-note", r.note));
+  const list = el("ul", "mini-list plain-items");
+  list.hidden = true;
+  const lines = r.id === "everyday" ? plainPlaces(r.items) : r.items.map(plainItem);
+  list.append(...lines.slice(0, 8));
+  if (lines.length > 8 || r.id === "everyday") {
+    const more = el("li", "plain-more");
+    const b = el("button", "link", `See all ${r.items.length} payment${r.items.length === 1 ? "" : "s"} ›`);
+    b.type = "button";
+    b.addEventListener("click", (e) => { e.stopPropagation(); openTx({ keys: new Set(r.items.map((t) => t.key)), title: `${r.label} · ${title}` }); });
+    more.append(b);
+    list.append(more);
+  }
+  li.append(list);
+  li.addEventListener("click", () => { list.hidden = !list.hidden; li.classList.toggle("open", !list.hidden); });
+  return li;
+}
+function renderPlain() {
+  const { txs, withData, today } = core();
+  const periods = txs.length ? payPeriods(txs, today) : [];
+  if (!selectedStart || !periods.some((q) => q.start === selectedStart)) selectedStart = periods[0]?.start ?? null;
+  const idx = periods.findIndex((q) => q.start === selectedStart);
+  const p = periods[idx];
+  $("plain-moves").hidden = true;
+  $("h-hint").hidden = !p;
+  $("h-prev").disabled = idx < 0 || idx >= periods.length - 1;
+  $("h-next").disabled = idx <= 0;
+  if (!p) {
+    $("h-title").textContent = "Your money";
+    $("h-sub").textContent = "";
+    $("h-sentence").textContent = "Tap ＋ at the top to add your first statement.";
+    for (const id of ["h-in", "h-out", "h-left"]) $(id).textContent = "£0";
+    $("h-rows").replaceChildren();
+    return;
+  }
+  const v = simpleView(txs, p.start, p.end, withData);
+  const title = periodName(p);
+  $("h-title").textContent = title;
+  $("h-sub").textContent = p.byPay ? `${shortDate(p.start)} – ${shortDate(p.end)}${p.complete ? "" : " · so far"}` : (p.complete ? "" : "so far");
+  const soFar = p.complete ? "" : " so far";
+  $("h-sentence").textContent = v.income > 0
+    ? `${gbp0(v.income)} came in and you spent ${gbp0(v.out)}${soFar}. ` + (v.left >= 0 ? `That leaves ${gbp0(v.left)}.` : `That's ${gbp0(v.left)} more than came in.`)
+    : `You spent ${gbp0(v.out)}${soFar}. No pay has come in yet in this month's statements.`;
+  $("h-in").textContent = gbp0(v.income);
+  $("h-out").textContent = gbp0(v.out);
+  $("h-left").textContent = signed0(v.left);
+  $("h-left").classList.toggle("neg", v.left < 0);
+  $("h-rows").replaceChildren(...v.rows.map((r) => plainRow(r, title)));
+  $("plain-moves").hidden = !v.notSpending.length;
+  $("h-moves").replaceChildren(...v.notSpending.map((r) => plainRow(r, title)));
+}
+function stepHome(delta) {
+  const periods = payPeriods(vault.data.transactions, todayIso());
+  const next = periods[periods.findIndex((q) => q.start === selectedStart) + delta];
+  if (next) { selectedStart = next.start; renderPlain(); }
+}
+$("h-prev").addEventListener("click", () => stepHome(1));
+$("h-next").addEventListener("click", () => stepHome(-1));
+$("more-btn").addEventListener("click", () => {
+  const open = $("home-more").hidden;
+  $("home-more").hidden = !open;
+  $("more-btn").textContent = open ? "Hide details" : "Show more details";
+  $("more-btn").setAttribute("aria-expanded", String(open));
+  if (open) renderHome();
+});
+
 function renderHome() {
   const m = homeModel();
+  renderPlain();
   const hour = new Date().getHours();
   $("greet").textContent = `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"}`;
   const parts = ["smart-card", "card-bills", "badges-card", "blk-money", "blk-owe", "blk-save", "score-card", "wed-card"];
@@ -379,7 +480,8 @@ function renderHome() {
     : [el("p", "muted small", "Stay under your weekly budget to earn your first badge.")]));
   const seen = vault.data.badgesSeen || {};
   const fresh = earned.filter((b) => !seen[b.id]);
-  if (fresh.length) {
+  // Only celebrate badges once you've opened the details they live in.
+  if (fresh.length && !$("home-more").hidden) {
     vault.data.badgesSeen = { ...seen, ...Object.fromEntries(fresh.map((b) => [b.id, today])) };
     vault.save();
     setTimeout(() => celebrate(fresh.length === 1 ? `${fresh[0].icon} New badge: ${fresh[0].name}` : `🏅 ${fresh.length} new badges!`), 600);
@@ -1180,11 +1282,13 @@ function txItem(t, { editable = false } = {}) {
     });
     const csel = document.createElement("select");
     csel.setAttribute("aria-label", "Category");
-    const special = ["Wedding", "Education loan"];
+    const special = ["Sent to India", "Wedding", "Education loan", "Loan repayments"];
     const cur = special.includes(t.category) ? t.category : groupOfCategory(t.category);
     for (const g of GROUPS) csel.add(new Option(`${GROUP_ICON[g]} ${g}`, g, false, g === cur));
+    csel.add(new Option("🇮🇳 Sent to India", "Sent to India", false, cur === "Sent to India"));
     csel.add(new Option("💍 Wedding", "Wedding", false, cur === "Wedding"));
     csel.add(new Option("🎓 Education loan", "Education loan", false, cur === "Education loan"));
+    csel.add(new Option("🏦 Other loan", "Loan repayments", false, cur === "Loan repayments"));
     csel.addEventListener("change", async () => {
       const v = csel.value;
       learnCategory(t, special.includes(v) ? v : GROUP_DEFAULT_CATEGORY[v], vault.data.categoryRules);
@@ -1389,11 +1493,12 @@ function renderTxList() {
   const list = vault.data.transactions.filter((t) => {
     if (q && !t.description.toLowerCase().includes(q)) return false;
     if (!txView) return true;
+    if (txView.keys) return txView.keys.has(t.key);
     if (t.date < txView.from || t.date > txView.to) return false;
     return groupOf(t) === txView.group && spendValue(t, withData) !== 0;
   });
   const shown = list.slice(0, 200);
-  const total = list.reduce((s, t) => s + (txView ? spendValue(t, withData) : Math.max(0, -t.pence)), 0);
+  const total = list.reduce((s, t) => s + (txView && !txView.keys ? spendValue(t, withData) : Math.max(0, -t.pence)), 0);
   $("tx-summary").textContent = list.length
     ? `${list.length} item${list.length === 1 ? "" : "s"} · ${gbp(total)}. Wrong category? Change it below.`
     : "Nothing here.";
@@ -1456,11 +1561,8 @@ function enterApp() {
   show("view-app");
   currentTab = "";
   switchTab("home");
-  if (vault.data.transactions.length && vault.data.settings.storySeen !== todayIso()) {
-    vault.data.settings.storySeen = todayIso();
-    vault.save();
-    setTimeout(() => openStories(), 700);
-  }
+  // Stories no longer pop up by themselves: Home opens straight on the plain
+  // view. They're still under "Show more details".
 }
 
 let restoreReturnTo = "view-setup";

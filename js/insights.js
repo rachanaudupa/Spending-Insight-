@@ -1,7 +1,7 @@
 // The "advisor": works out where money goes, recurring payments, progress
 // towards a savings goal, and concrete ways to save. All maths, on the phone.
 import { countsAsSpending } from "./transfers.js";
-import { merchantKey } from "./categories.js";
+import { merchantKey, REMITTANCE } from "./categories.js";
 
 const DAY = 86_400_000;
 const toDay = (iso) => Date.parse(iso + "T00:00:00Z") / DAY;
@@ -225,7 +225,7 @@ export function budgetStatus(budgets, monthSum, dayOfMonth, daysInMonth) {
 
 /** Suggested budgets: recent average minus the realistic cut, rounded to £5. */
 // Fixed or planned costs: no point setting a "limit" on these.
-const NO_BUDGET = new Set(["Rent & housing", "Bills & utilities", "Wedding", "Education loan", "Sent to India", "Phone & internet", "Fees & interest", "Other"]);
+const NO_BUDGET = new Set(["Rent & housing", "Bills & utilities", "Wedding", "Education loan", "Loan repayments", "Sent to India", "Phone & internet", "Fees & interest", "Other"]);
 
 export function suggestBudgets(avg) {
   const out = {};
@@ -588,7 +588,7 @@ export const GROUPS = ["Bills", "Food", "Transport", "Fun", "Other"];
 export const GROUP_ICON = { Bills: "🧾", Food: "🍔", Transport: "🚌", Fun: "🎉", Other: "📦" };
 const GROUP_OF = {
   "Rent & housing": "Bills", "Bills & utilities": "Bills", "Phone & internet": "Bills", "Subscriptions": "Bills",
-  "Education loan": "Bills", "Wedding": "Bills", "Sent to India": "Bills", "Fees & interest": "Bills",
+  "Education loan": "Bills", "Loan repayments": "Bills", "Wedding": "Bills", "Sent to India": "Bills", "Fees & interest": "Bills",
   "Groceries": "Food", "Eating out": "Food", "Takeaways & delivery": "Food", "Coffee & snacks": "Food",
   "Transport": "Transport", "Car & fuel": "Transport",
   "Shopping": "Fun", "Clothes & beauty": "Fun", "Entertainment": "Fun", "Travel & holidays": "Fun", "Gifts & charity": "Fun",
@@ -848,4 +848,63 @@ export function whereKept(txs, start, end, withData) {
   })).filter((a) => txs.some((t) => t.accountId === a.id));
   const placed = accounts.reduce((s, a) => s + a.net, 0) + potsNet;
   return { kept, accounts, potsNet, pots, other: kept - placed };
+}
+
+// ---- the plain view: where the money went, in five lines --------------------
+const BILL_CATS = new Set(["Rent & housing", "Bills & utilities", "Phone & internet", "Subscriptions", "Fees & interest"]);
+const LOAN_CATS = new Set(["Education loan", "Loan repayments"]);
+export const SIMPLE_ROWS = [
+  { id: "bills", icon: "🏠", label: "Rent & bills", note: "Rent, energy, phone and subscriptions" },
+  { id: "india", icon: "🇮🇳", label: "Sent to India", note: "Money you sent home" },
+  { id: "loans", icon: "🏦", label: "Loan payments", note: "Paying back your loans" },
+  { id: "cards", icon: "💳", label: "Card & Klarna payments", note: "The card's own statement isn't added, so this counts as spending" },
+  { id: "everyday", icon: "🛒", label: "Everyday spending", note: "Food, shopping, travel and everything else" },
+];
+
+/** Which plain line a counted transaction belongs to. */
+export function simpleRowOf(t) {
+  if (t.repaysAccount) return "cards";
+  if (LOAN_CATS.has(t.category)) return "loans";
+  if (t.category === "Sent to India" || (t.category === "Wedding" && REMITTANCE.test(t.description))) return "india";
+  if (BILL_CATS.has(t.category)) return "bills";
+  return "everyday";
+}
+
+/**
+ * Everything the plain view shows for one period: what came in, five lines of
+ * where it went, what's left, and (separately) money that only moved between
+ * your own accounts or paid off a card, which is not counted as spending.
+ */
+export function simpleView(txs, start, end, withData) {
+  const rows = Object.fromEntries(SIMPLE_ROWS.map((r) => [r.id, { ...r, pence: 0, items: [] }]));
+  const cardsPaid = { id: "paid", icon: "💳", label: "Paid off your cards", note: "What you bought on the cards is already counted above", pence: 0, items: [] };
+  const moved = { id: "moved", icon: "🔁", label: "Moved between accounts", note: "Lloyds to Monzo, and into your Monzo pots", pence: 0, items: [] };
+  let income = 0;
+  for (const t of txs) {
+    if (t.date < start || t.date > end) continue;
+    if (t.kind === "income") { income += t.pence; continue; }
+    const v = spendValue(t, withData);
+    if (v) {
+      const r = rows[simpleRowOf(t)];
+      r.pence += v;
+      r.items.push(t);
+      continue;
+    }
+    if (t.pence >= 0 || t.movedToFlex) continue;
+    const bucket = t.kind === "repayment" ? cardsPaid : t.kind === "transfer" ? moved : null;
+    if (!bucket) continue;
+    bucket.pence -= t.pence;
+    bucket.items.push(t);
+  }
+  const out = Object.values(rows).reduce((s, r) => s + r.pence, 0);
+  const byAmount = (a, b) => a.pence - b.pence;
+  for (const r of [...Object.values(rows), cardsPaid, moved]) r.items.sort(byAmount);
+  const india = rows.india;
+  const wedding = india.items.filter((t) => t.category === "Wedding").reduce((s, t) => s - t.pence, 0);
+  if (wedding > 0) india.note = `Includes ${"£" + Math.round(wedding / 100).toLocaleString("en-GB")} for the wedding`;
+  return {
+    income, out, left: income - out,
+    rows: Object.values(rows).filter((r) => r.pence !== 0 || r.items.length),
+    notSpending: [cardsPaid, moved].filter((r) => r.items.length),
+  };
 }

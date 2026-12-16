@@ -69,7 +69,7 @@ def main():
         page.fill("#setup-pw2", PW)
         page.click("#setup-form button[type=submit]")
         expect(page.locator("#view-app")).to_be_visible(timeout=20000)
-        check("vault created and unlocked, home asks for a first statement", "add a statement" in page.locator("#hero-sub").inner_text().lower())
+        check("vault created and unlocked, home asks for a first statement", "add your first statement" in page.locator("#h-sentence").inner_text().lower())
 
         stored = page.evaluate("""() => new Promise((res) => {
             const r = indexedDB.open('spending-insights');
@@ -124,6 +124,17 @@ def main():
 
         page.click("[data-tab=home]")
         page.wait_for_timeout(900)
+        # The plain view comes first; everything else is behind "Show more details".
+        check("home: plain sentence of what came in and went out", "came in and you spent" in page.locator("#h-sentence").inner_text())
+        check("home: extra details hidden until asked for", page.locator("#home-more").is_hidden())
+        check("home: rent & bills line shown", "Rent & bills" in page.locator("#h-rows").inner_text())
+        check("home: card payoff and own transfers kept out of spending", "Moved between accounts" in page.locator("#h-moves").inner_text())
+        page.locator("#h-rows .plain-row").first.click()
+        check("home: tapping a line shows its payments", page.locator("#h-rows .plain-items").first.is_visible())
+        page.screenshot(path="/tmp/shot-plain.png", full_page=True)
+        page.locator("#h-rows .plain-row").first.click()
+        page.click("#more-btn")
+        expect(page.locator("#home-more")).to_be_visible()
         check("home: Lloyds balance comes from the statement", "£1,115.60" in page.locator("#money-list").inner_text())
         check("home: never asks to type balances", page.locator("#setup-balances").count() == 0)
         page.wait_for_timeout(900)
@@ -309,10 +320,8 @@ def main():
         page.click("#unlock-form button[type=submit]")
         expect(page.locator("#view-app")).to_be_visible(timeout=20000)
         check("app opens and unlocks with no internet", True)
-        expect(page.locator("#stories")).to_be_visible(timeout=5000)
-        check("stories open by themselves once a day", True)
-        page.click("#story-close")
-        expect(page.locator("#stories")).to_be_hidden()
+        page.wait_for_timeout(1500)
+        check("home opens on the plain view, no pop-ups", page.locator("#stories").is_hidden() and page.locator("#plain-card").is_visible())
         ctx.set_offline(False)
 
         # Auto-lock after leaving the app ("Immediately" setting)
