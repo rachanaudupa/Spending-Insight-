@@ -84,6 +84,12 @@
     <section id="view-app" hidden>
       <!-- HOME -->
       <div id="tab-home" class="pane">
+        <div class="card plain" id="bank-card">
+          <div class="plain-line bank"><span>In your bank now</span><b id="bank-total">£0</b></div>
+          <div id="bank-lines"></div>
+          <p class="muted small">Tap a line to change it to what your bank app shows.</p>
+        </div>
+
         <div class="card plain" id="plain-card">
           <div class="month-switch plain-switch">
             <button type="button" class="icon-btn" id="h-prev" aria-label="Previous month">‹</button>
@@ -91,12 +97,10 @@
             <button type="button" class="icon-btn" id="h-next" aria-label="Next month">›</button>
           </div>
           <p class="plain-sentence" id="h-sentence"></p>
-          <div class="plain-line in"><span>💷 Came in</span><b id="h-in">£0</b></div>
+          <ul class="plain-rows" id="h-in-row"></ul>
           <div class="plain-label">Where it went</div>
           <ul class="plain-rows" id="h-rows"></ul>
           <div class="plain-line total"><span>Spent in total</span><b id="h-out">£0</b></div>
-          <div class="plain-line left tap" id="h-left-row" role="button" aria-expanded="false"><span>Left over <span class="plain-chev">›</span><small class="plain-meta">Tap to see your bank balance</small></span><b id="h-left">£0</b></div>
-          <div class="plain-where" id="h-where" hidden></div>
         </div>
 
         <div class="card plain" id="plain-moves">

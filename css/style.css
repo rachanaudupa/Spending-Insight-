@@ -580,3 +580,7 @@ input, select { background:#14120e; border-color:rgba(230,192,104,.18); }
 .bal-edit { display:flex; align-items:center; gap:8px; padding:8px 0 12px; border-bottom:1px solid var(--line); }
 .bal-edit input { flex:1; min-width:0; margin:0; }
 .bal-edit button { padding:8px 14px; }
+.plain-line.bank { padding-top:0; }
+.plain-line.bank span { font-weight:700; }
+.plain-line.bank b { color:#7ee2b8; font-size:1.6rem; }
+.bank-line { width:100%; background:none; border:0; border-radius:0; min-height:0; color:var(--ink); font:inherit; text-align:left; padding:11px 0; }
