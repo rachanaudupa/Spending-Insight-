@@ -12,7 +12,7 @@ import {
   weddingPaid, loanPayoff, buckets, topMerchants, buildPlan, spendValue,
   payPeriods, rangeSummary, findLeaks, weekFun, dueDates, daysBetween, subscriptionFlags, loanNow, addMonths, makePlan, planStatus, suggestPlans, safeToSpend,
   GROUPS, GROUP_ICON, GROUP_DEFAULT_CATEGORY, balanceNow, potNow,
-  simpleView, predictPayday, unusualSpends, moneyScore, weeksHistory, badges, dailyTip, flowOf, potMoves, whereKept, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
+  simpleView, balanceAt, likelyDoubles, predictPayday, unusualSpends, moneyScore, weeksHistory, badges, dailyTip, flowOf, potMoves, whereKept, groupOf, groupOfCategory, groupTotals, weeklyBudget, groupShares,
 } from "./insights.js";
 
 const $ = (id) => document.getElementById(id);
@@ -386,10 +386,17 @@ function renderWhere(p, left) {
   const w = whereKept(txs, p.start, p.end, withData);
   const box = $("h-where");
   const nodes = [el("div", "plain-label", left >= 0 ? `Where your ${gbp0(left)} is` : `Where the extra ${gbp0(left)} came from`)];
+  const before = addDaysIso(p.start, -1);
   for (const a of w.accounts) {
-    nodes.push(a.net >= 0
-      ? whereLine("🏦", `In ${accountName(a.id)}`, `${accountName(a.id)} has ${gbp0(a.net)} more than at the start of the month`, a.net)
-      : whereLine("🏦", `Taken from ${accountName(a.id)}`, `${accountName(a.id)} has ${gbp0(a.net)} less than at the start of the month`, a.net));
+    const last = txs.find((t) => t.accountId === a.id)?.date;
+    const upTo = last && last < p.end ? last : p.end;
+    const anchor = vault.data.balances[a.id];
+    const from = balanceAt(a.id, txs, anchor, before), to = balanceAt(a.id, txs, anchor, upTo);
+    const name = accountName(a.id);
+    const how = from != null
+      ? `${gbp(from)} on ${shortDate(before)} → ${gbp(to)} on ${shortDate(upTo)}`
+      : `Change since ${shortDate(p.start)}, up to your last ${name} statement (${shortDate(upTo)})`;
+    nodes.push(whereLine("🏦", a.net >= 0 ? `Added to ${name}` : `Taken from ${name}`, how, a.net));
   }
   if (w.pots.length) {
     const wedding = w.pots.filter((t) => /wedding/i.test(t.description)).reduce((s, t) => s - t.pence, 0);
@@ -405,7 +412,16 @@ function renderWhere(p, left) {
     nodes.push(el("div", "plain-label", "In your bank right now"));
     for (const a of now) nodes.push(whereLine("🏦", a.name, `From your statement up to ${shortDate(txs.find((t) => t.accountId === a.id)?.date || a.now.asOf)}`, a.now.pence));
   }
-  nodes.push(el("p", "muted small", "Left over is your pay minus your spending this month, so it shows how much your accounts grew. The bank balance also includes money you had before."));
+  const doubles = likelyDoubles(txs, p.start, p.end);
+  if (doubles.length) {
+    const warn = el("p", "warn small", `${doubles.length} payment${doubles.length === 1 ? "" : "s"} this month look${doubles.length === 1 ? "s" : ""} like ${doubles.length === 1 ? "it was" : "they were"} added twice from two statement files, which makes these numbers wrong. If so, delete one of the two statements under ＋. `);
+    const b = el("button", "link", "See them");
+    b.type = "button";
+    b.addEventListener("click", (e) => { e.stopPropagation(); openTx({ keys: new Set(doubles.map((t) => t.key)), title: "Added twice?" }); });
+    warn.append(b);
+    nodes.push(warn);
+  }
+  nodes.push(el("p", "muted small", "Left over isn't your bank balance. It's how much your accounts went up since payday: pay in, minus spending. Your balance also includes what was already there before payday."));
   box.replaceChildren(...nodes);
 }
 $("h-left-row").addEventListener("click", () => {

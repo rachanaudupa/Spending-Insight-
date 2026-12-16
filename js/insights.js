@@ -908,3 +908,35 @@ export function simpleView(txs, start, end, withData) {
     notSpending: [cardsPaid, moved].filter((r) => r.items.length),
   };
 }
+
+/** Balance at the end of a given day, worked back (or forward) from a statement balance. */
+export function balanceAt(accountId, txs, anchor, isoDay) {
+  if (!anchor || typeof anchor.pence !== "number") return null;
+  let p = anchor.pence;
+  for (const t of txs) {
+    if (t.accountId !== accountId) continue;
+    if (t.date > anchor.asOf && t.date <= isoDay) p += t.pence;
+    else if (t.date > isoDay && t.date <= anchor.asOf) p -= t.pence;
+  }
+  return p;
+}
+
+/**
+ * Payments that look like they were added twice: same account, day and amount,
+ * but from two different statement files (e.g. a CSV and a PDF of the same
+ * month, whose descriptions differ slightly so they weren't caught as repeats).
+ */
+export function likelyDoubles(txs, start = "0000-00-00", end = "9999-99-99") {
+  const by = new Map();
+  for (const t of txs) {
+    if (t.date < start || t.date > end || !t.importId) continue;
+    const k = `${t.accountId}|${t.date}|${t.pence}`;
+    (by.get(k) || by.set(k, []).get(k)).push(t);
+  }
+  const out = [];
+  for (const list of by.values()) {
+    const files = new Set(list.map((t) => t.importId));
+    if (files.size > 1 && list.some((t) => t.description !== list[0].description)) out.push(...list.slice(1));
+  }
+  return out;
+}

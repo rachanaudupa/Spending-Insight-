@@ -52,3 +52,27 @@ test("plain view: a card payment counts as spending when the card's statement is
   assert.equal(v.out, 15000);
   assert.equal(v.notSpending.length, 0);
 });
+
+import { balanceAt, likelyDoubles } from "../js/insights.js";
+
+test("balance on any day is worked out from the statement balance", () => {
+  const txs = [
+    { accountId: "lloyds", date: "2026-12-16", pence: -5000 },
+    { accountId: "lloyds", date: "2026-12-15", pence: 300000 },
+    { accountId: "lloyds", date: "2026-12-10", pence: -2000 },
+  ];
+  const anchor = { pence: 320000, asOf: "2026-12-16" };
+  assert.equal(balanceAt("lloyds", txs, anchor, "2026-12-16"), 320000);
+  assert.equal(balanceAt("lloyds", txs, anchor, "2026-12-14"), 25000);
+  assert.equal(balanceAt("lloyds", txs, { pence: 25000, asOf: "2026-12-14" }, "2026-12-16"), 320000);
+});
+
+test("the same payment from two statement files is flagged, two coffees in one file are not", () => {
+  const txs = [
+    { key: "a", accountId: "lloyds", date: "2026-12-15", pence: -90000, description: "WISE", importId: "csv" },
+    { key: "b", accountId: "lloyds", date: "2026-12-15", pence: -90000, description: "WISE LTD TRANSFER", importId: "pdf" },
+    { key: "c", accountId: "lloyds", date: "2026-12-16", pence: -340, description: "COSTA", importId: "csv" },
+    { key: "d", accountId: "lloyds", date: "2026-12-16", pence: -340, description: "COSTA", importId: "csv" },
+  ];
+  assert.deepEqual(likelyDoubles(txs).map((t) => t.key), ["b"]);
+});
