@@ -574,3 +574,4 @@ input, select { background:#14120e; border-color:rgba(230,192,104,.18); }
 .where-line > span { display:flex; flex-direction:column; }
 .where-line b { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .where-line b.neg { color:#ff8f8f; }
+.plain-line b { white-space:nowrap; flex-shrink:0; }
