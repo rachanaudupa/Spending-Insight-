@@ -381,14 +381,49 @@ function whereLine(icon, label, note, pence) {
   d.append(left, el("b", pence < 0 ? "neg" : "", signed0(pence)));
   return d;
 }
+// A balance line you can correct: tap it, type what your bank app says, Save.
+function balanceLine(icon, label, pence, onSave) {
+  const d = el("div", "where-line tap");
+  const left = el("span");
+  left.append(el("span", "", `${icon} ${label}`));
+  const amt = el("b", pence != null && pence < 0 ? "neg" : "", pence == null ? "Tap to add" : gbp(pence));
+  if (pence == null) amt.className = "muted";
+  d.append(left, amt);
+  d.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (d.querySelector("input")) return;
+    const form = el("form", "bal-edit");
+    const input = el("input");
+    Object.assign(input, { type: "number", step: "0.01", inputMode: "decimal", value: pence == null ? "" : (pence / 100).toFixed(2) });
+    input.setAttribute("aria-label", `${label} balance in pounds`);
+    const save = el("button", "", "Save");
+    save.type = "submit";
+    form.append(el("span", "muted small", "What your bank app says now: £"), input, save);
+    form.addEventListener("click", (ev) => ev.stopPropagation());
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const v = Math.round(Number(input.value) * 100);
+      if (!Number.isFinite(v)) return;
+      onSave(v);
+      await vault.save();
+      renderPlain();
+      $("h-where").hidden = false;
+      $("h-left-row").classList.add("open");
+    });
+    d.after(form);
+    input.focus();
+  });
+  return d;
+}
 function renderWhere(p) {
   const { txs } = core();
-  const nodes = [el("div", "plain-label", "In your bank now")];
-  for (const a of moneyAccounts(txs).filter((x) => x.now)) nodes.push(whereLine("🏦", a.name, "", a.now.pence));
-  const wed = weddingPot(), other = emergencyPot();
-  if (wed > 0) nodes.push(whereLine("💍", "Wedding pot", "", wed));
-  if (other > 0) nodes.push(whereLine("🫙", "Other Monzo pots", "", other));
-  if (nodes.length === 1) nodes.push(el("p", "muted small", "Add a Lloyds statement to see your balance here."));
+  const today = todayIso();
+  const nodes = [el("div", "plain-label", "In your bank now"), el("p", "muted small", "Wrong? Tap it and type what your bank app shows.")];
+  for (const a of moneyAccounts(txs).filter((x) => x.has)) {
+    nodes.push(balanceLine("🏦", a.name, a.now ? a.now.pence : null, (v) => { vault.data.balances[a.id] = { pence: v, asOf: today, typed: true }; }));
+  }
+  nodes.push(balanceLine("💍", "Wedding pot", weddingPot(), (v) => { vault.data.savings.wedding = { pence: Math.max(0, v), asOf: today }; }));
+  nodes.push(balanceLine("🫙", "Other savings pots", emergencyPot(), (v) => { vault.data.savings.emergency = { pence: Math.max(0, v), asOf: today }; }));
   const doubles = likelyDoubles(txs, p.start, p.end);
   if (doubles.length) {
     const warn = el("p", "warn small", "Some payments may be counted twice. ");
