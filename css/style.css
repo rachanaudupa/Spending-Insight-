@@ -575,3 +575,8 @@ input, select { background:#14120e; border-color:rgba(230,192,104,.18); }
 .where-line b { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .where-line b.neg { color:#ff8f8f; }
 .plain-line b { white-space:nowrap; flex-shrink:0; }
+.where-line.tap { cursor:pointer; }
+.where-line b.muted { font-weight:500; color:var(--gold); }
+.bal-edit { display:flex; align-items:center; gap:8px; padding:8px 0 12px; border-bottom:1px solid var(--line); }
+.bal-edit input { flex:1; min-width:0; margin:0; }
+.bal-edit button { padding:8px 14px; }
