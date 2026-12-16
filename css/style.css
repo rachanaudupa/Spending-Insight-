@@ -565,3 +565,12 @@ input, select { background:#14120e; border-color:rgba(230,192,104,.18); }
 .plain-meta { color:var(--muted); font-size:.76rem; }
 .plain-more { justify-content:flex-start !important; }
 #more-btn { width:100%; margin:4px 0 16px; }
+.plain-line.left > span:first-child { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 6px; }
+.plain-line.left .plain-meta { flex-basis:100%; font-weight:400; }
+.plain-chev { color:var(--muted); font-weight:400; display:inline-block; transition:transform .2s; }
+.plain-line.left.open .plain-chev { transform:rotate(90deg); }
+.plain-where { border-top:1px solid var(--line); padding:4px 4px 2px; animation:paneIn .25s ease; }
+.where-line { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding:9px 0; border-bottom:1px solid var(--line); }
+.where-line > span { display:flex; flex-direction:column; }
+.where-line b { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.where-line b.neg { color:#ff8f8f; }
