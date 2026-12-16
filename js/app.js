@@ -366,7 +366,7 @@ function renderPlain() {
   $("h-out").textContent = gbp0(v.out);
   $("h-left").textContent = signed0(v.left);
   $("h-left").classList.toggle("neg", v.left < 0);
-  renderWhere(p, v.left);
+  renderWhere(p);
   $("h-rows").replaceChildren(...v.rows.map((r) => plainRow(r, title)));
   $("plain-moves").hidden = !v.notSpending.length;
   $("h-moves").replaceChildren(...v.notSpending.map((r) => plainRow(r, title)));
@@ -381,48 +381,24 @@ function whereLine(icon, label, note, pence) {
   d.append(left, el("b", pence < 0 ? "neg" : "", signed0(pence)));
   return d;
 }
-function renderWhere(p, left) {
-  const { txs, withData } = core();
-  const w = whereKept(txs, p.start, p.end, withData);
-  const box = $("h-where");
-  const nodes = [el("div", "plain-label", left >= 0 ? `Where your ${gbp0(left)} is` : `Where the extra ${gbp0(left)} came from`)];
-  const before = addDaysIso(p.start, -1);
-  for (const a of w.accounts) {
-    const last = txs.find((t) => t.accountId === a.id)?.date;
-    const upTo = last && last < p.end ? last : p.end;
-    const anchor = vault.data.balances[a.id];
-    const from = balanceAt(a.id, txs, anchor, before), to = balanceAt(a.id, txs, anchor, upTo);
-    const name = accountName(a.id);
-    const how = from != null
-      ? `${gbp(from)} on ${shortDate(before)} → ${gbp(to)} on ${shortDate(upTo)}`
-      : `Change since ${shortDate(p.start)}, up to your last ${name} statement (${shortDate(upTo)})`;
-    nodes.push(whereLine("🏦", a.net >= 0 ? `Added to ${name}` : `Taken from ${name}`, how, a.net));
-  }
-  if (w.pots.length) {
-    const wedding = w.pots.filter((t) => /wedding/i.test(t.description)).reduce((s, t) => s - t.pence, 0);
-    nodes.push(whereLine("🫙", "In your Monzo pots", wedding ? `${signed0(wedding)} of it in the wedding pot` : "Saved away from your main account", w.potsNet));
-  }
-  if (Math.abs(w.other) >= 100) {
-    nodes.push(w.other > 0
-      ? whereLine("💳", "Paid off cards", "Paid for things you bought on cards before this month", w.other)
-      : whereLine("💳", "Still to pay on cards", "You bought it on a card, so the money is in your bank until you pay the card", w.other));
-  }
-  const now = moneyAccounts(txs).filter((a) => a.now);
-  if (now.length) {
-    nodes.push(el("div", "plain-label", "In your bank right now"));
-    for (const a of now) nodes.push(whereLine("🏦", a.name, `From your statement up to ${shortDate(txs.find((t) => t.accountId === a.id)?.date || a.now.asOf)}`, a.now.pence));
-  }
+function renderWhere(p) {
+  const { txs } = core();
+  const nodes = [el("div", "plain-label", "In your bank now")];
+  for (const a of moneyAccounts(txs).filter((x) => x.now)) nodes.push(whereLine("🏦", a.name, "", a.now.pence));
+  const wed = weddingPot(), other = emergencyPot();
+  if (wed > 0) nodes.push(whereLine("💍", "Wedding pot", "", wed));
+  if (other > 0) nodes.push(whereLine("🫙", "Other Monzo pots", "", other));
+  if (nodes.length === 1) nodes.push(el("p", "muted small", "Add a Lloyds statement to see your balance here."));
   const doubles = likelyDoubles(txs, p.start, p.end);
   if (doubles.length) {
-    const warn = el("p", "warn small", `${doubles.length} payment${doubles.length === 1 ? "" : "s"} this month look${doubles.length === 1 ? "s" : ""} like ${doubles.length === 1 ? "it was" : "they were"} added twice from two statement files, which makes these numbers wrong. If so, delete one of the two statements under ＋. `);
+    const warn = el("p", "warn small", "Some payments may be counted twice. ");
     const b = el("button", "link", "See them");
     b.type = "button";
     b.addEventListener("click", (e) => { e.stopPropagation(); openTx({ keys: new Set(doubles.map((t) => t.key)), title: "Added twice?" }); });
     warn.append(b);
     nodes.push(warn);
   }
-  nodes.push(el("p", "muted small", "Left over isn't your bank balance. It's how much your accounts went up since payday: pay in, minus spending. Your balance also includes what was already there before payday."));
-  box.replaceChildren(...nodes);
+  $("h-where").replaceChildren(...nodes);
 }
 $("h-left-row").addEventListener("click", () => {
   const open = $("h-where").hidden;

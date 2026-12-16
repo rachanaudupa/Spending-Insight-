@@ -132,7 +132,7 @@ def main():
         page.locator("#h-rows .plain-row").first.click()
         check("home: tapping a line shows its payments", page.locator("#h-rows .plain-items").first.is_visible())
         page.click("#h-left-row")
-        check("home: tapping Left over shows where the money is", page.locator("#h-where").is_visible() and "Added to Lloyds" in page.locator("#h-where").inner_text())
+        check("home: tapping Left over shows where the money is", page.locator("#h-where").is_visible() and "Lloyds" in page.locator("#h-where").inner_text())
         print("  where:", page.locator("#h-where").inner_text().replace("\n", " | "))
         page.screenshot(path="/tmp/shot-plain.png", full_page=True)
         page.click("#h-left-row")
