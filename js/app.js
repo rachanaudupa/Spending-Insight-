@@ -366,10 +366,55 @@ function renderPlain() {
   $("h-out").textContent = gbp0(v.out);
   $("h-left").textContent = signed0(v.left);
   $("h-left").classList.toggle("neg", v.left < 0);
+  renderWhere(p, v.left);
   $("h-rows").replaceChildren(...v.rows.map((r) => plainRow(r, title)));
   $("plain-moves").hidden = !v.notSpending.length;
   $("h-moves").replaceChildren(...v.notSpending.map((r) => plainRow(r, title)));
 }
+// Where the left-over money actually is: which bank account, which pot, and
+// what went on paying off cards.
+function whereLine(icon, label, note, pence) {
+  const d = el("div", "where-line");
+  const left = el("span");
+  left.append(el("span", "", `${icon} ${label}`));
+  if (note) left.append(el("small", "plain-meta", note));
+  d.append(left, el("b", pence < 0 ? "neg" : "", signed0(pence)));
+  return d;
+}
+function renderWhere(p, left) {
+  const { txs, withData } = core();
+  const w = whereKept(txs, p.start, p.end, withData);
+  const box = $("h-where");
+  const nodes = [el("div", "plain-label", left >= 0 ? `Where your ${gbp0(left)} is` : `Where the extra ${gbp0(left)} came from`)];
+  for (const a of w.accounts) {
+    nodes.push(a.net >= 0
+      ? whereLine("🏦", `In ${accountName(a.id)}`, `${accountName(a.id)} has ${gbp0(a.net)} more than at the start of the month`, a.net)
+      : whereLine("🏦", `Taken from ${accountName(a.id)}`, `${accountName(a.id)} has ${gbp0(a.net)} less than at the start of the month`, a.net));
+  }
+  if (w.pots.length) {
+    const wedding = w.pots.filter((t) => /wedding/i.test(t.description)).reduce((s, t) => s - t.pence, 0);
+    nodes.push(whereLine("🫙", "In your Monzo pots", wedding ? `${signed0(wedding)} of it in the wedding pot` : "Saved away from your main account", w.potsNet));
+  }
+  if (Math.abs(w.other) >= 100) {
+    nodes.push(w.other > 0
+      ? whereLine("💳", "Paid off cards", "Paid for things you bought on cards before this month", w.other)
+      : whereLine("💳", "Still to pay on cards", "You bought it on a card, so the money is in your bank until you pay the card", w.other));
+  }
+  const now = moneyAccounts(txs).filter((a) => a.now);
+  if (now.length) {
+    nodes.push(el("div", "plain-label", "In your bank right now"));
+    for (const a of now) nodes.push(whereLine("🏦", a.name, `From your statement up to ${shortDate(txs.find((t) => t.accountId === a.id)?.date || a.now.asOf)}`, a.now.pence));
+  }
+  nodes.push(el("p", "muted small", "Left over is your pay minus your spending this month, so it shows how much your accounts grew. The bank balance also includes money you had before."));
+  box.replaceChildren(...nodes);
+}
+$("h-left-row").addEventListener("click", () => {
+  const open = $("h-where").hidden;
+  $("h-where").hidden = !open;
+  $("h-left-row").classList.toggle("open", open);
+  $("h-left-row").setAttribute("aria-expanded", String(open));
+});
+
 function stepHome(delta) {
   const periods = payPeriods(vault.data.transactions, todayIso());
   const next = periods[periods.findIndex((q) => q.start === selectedStart) + delta];
@@ -716,8 +761,8 @@ function keptNodes(p) {
       a.net >= 0 ? "" : "More went out of it than came in (for example money moved to your other account)."));
   }
   if (w.pots.length) nodes.push(infoSection("🫙", "Moved into Monzo pots", w.potsNet, "", w.pots));
-  if (Math.abs(w.other) >= 100) nodes.push(infoSection("🔁", w.other < 0 ? "Paid off cards, Flex and Klarna" : "Other", w.other,
-    w.other < 0 ? "Money from your bank that paid off cards for things already counted as spending." : "Money that came from outside the statements you've added."));
+  if (Math.abs(w.other) >= 100) nodes.push(infoSection("💳", w.other > 0 ? "Paid off cards, Flex and Klarna" : "Spent on cards, not paid off yet", w.other,
+    w.other > 0 ? "Money from your bank that paid off cards for things you'd bought before." : "Bought on a card this month. It's counted as spent, but the money is still in your bank until you pay the card."));
   return nodes;
 }
 $("mo-kept-box").addEventListener("click", () => {
